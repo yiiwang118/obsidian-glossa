@@ -79,6 +79,62 @@ if(m.type==='control_request')out({type:'control_response',response:{subtype:'su
       try{await discoverLocalCliModels({...ep,binaryPath:file},dir)}catch{failed=true}
       t.ok(failed,`${suffix} catalog fails visibly rather than claiming success`);
     }
+    // Exercise the provider-menu callbacks against the same local metadata-only fixture.
+    class Adapter { getBasePath() { return dir; } }
+    const {GlossaView} = await load(path.resolve(__dirname,'../src/ui/view.ts'), {
+      Platform:{isDesktopApp:true,isWin:false}, ItemView:class {}, FileSystemAdapter:Adapter,
+      Plugin:class {}, PluginSettingTab:class {},
+    });
+    const active = {...ep, binaryPath:binary, cliModelsBinaryPath:binary, cliModelsUpdatedAt:Date.now(),
+      cliModels:[{id:'stale',efforts:[]}]};
+    const configured = [active,{...cc,binaryPath:binary},{...grok,binaryPath:path.join(dir,'missing')},
+      {kind:'pi-cli',binaryPath:binary},{kind:'opencode-cli',binaryPath:binary}];
+    let choices;
+    const availability = new Map(), saves = [];
+    const noop = () => {};
+    const view = Object.assign(Object.create(GlossaView.prototype),{
+      app:{vault:{adapter:new Adapter()},loadLocalStorage:key=>availability.get(key),saveLocalStorage:(key,value)=>availability.set(key,value)},
+      plugin:{settings:{endpoints:configured},saveSettings:async options=>{saves.push(options)}},
+      activeEndpoint:()=>active, cliCatalogRequests:new Map(), cliCatalogAttempts:new Map(),cliCatalogErrors:new Map(),
+      updateModelBtn:noop,updateRuntimeButton:noop,updateReasoningPill:noop,popup:{isOpen:()=>false},
+      togglePopup:(_anchor,items)=>{choices=items;},
+    });
+    Object.defineProperty(view, 'streaming', {value:false});
+    view.openCliProviderMenu();
+    const signal = new AbortController().signal;
+    t.eq(choices.map(item=>item.label), ['Codex','Claude Code','Grok','Pi','OpenCode'],'picker includes every supported CLI adapter');
+    const [current, installed, missing] = await Promise.all(choices.map(item=>item.readHint(signal)));
+    t.eq([current,installed],['',''],'installed CLIs stay available without extra labels');
+    t.eq(missing,null,'a confirmed missing binary is removed even when configured');
+    t.ok(configured.some(endpoint=>endpoint.kind==='grok-cli'),'removal from the picker preserves endpoint settings');
+    t.eq(active.cliModels.map(m=>m.id),['first','second'],'opening the picker bypasses a fresh cache');
+    active.cliModels = [{id:'stale-again',efforts:[]}];
+    view.openCliProviderMenu();
+    t.ok(choices[2].showAfterDetection,'confirmed missing CLI stays hidden on reopen');
+    await choices[0].readHint(signal);
+    t.eq(active.cliModels[1]?.efforts,['high'],'reopening immediately reads capabilities again');
+    view.openCliProviderMenu();
+    await choices[0].readHint(signal);
+    t.eq(saves.at(-1).refreshViews,false,'an unchanged catalog persists its timestamp without refreshing the interface');
+    const pi = configured.find(endpoint=>endpoint.kind==='pi-cli');
+    configured.splice(configured.indexOf(pi),1);
+    view.openCliProviderMenu();
+    t.ok(!choices[3].showAfterDetection,'previously found CLI appears immediately without any configured endpoint');
+    configured.push(pi);
+    pi.binaryPath=path.join(dir,'failed-version');fs.writeFileSync(pi.binaryPath,'#!/bin/sh\nexit 1\n',{mode:0o755});
+    view.openCliProviderMenu();
+    t.eq(await choices[3].readHint(signal),'','failed version check preserves last confirmed presence');
+    fs.unlinkSync(pi.binaryPath);
+    view.openCliProviderMenu();
+    t.eq(await choices[3].readHint(signal),null,'removing the executable removes its row');
+    view.openCliProviderMenu();
+    t.ok(choices[3].showAfterDetection,'removal persists between menu opens');
+    fs.writeFileSync(pi.binaryPath,body,{mode:0o755});
+    t.eq(await choices[3].readHint(signal),'','reinstalled executable reappears on the next probe');
+    active.binaryPath=path.join(dir,'missing-active');
+    view.openCliProviderMenu();
+    t.eq(await choices[0].readHint(signal),null,'removing the active executable removes its row without changing the selected endpoint');
+    active.binaryPath=binary;
     const file=binary+'-hang';fs.writeFileSync(file,body,{mode:0o755});const ctl=new AbortController();
     const start=Date.now();const promise=discoverLocalCliModels({...ep,binaryPath:file},dir,undefined,ctl.signal);
     setTimeout(()=>ctl.abort(),200);let cancelled=false;try{await promise}catch{cancelled=true}

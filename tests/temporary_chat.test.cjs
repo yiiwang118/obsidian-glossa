@@ -8,7 +8,7 @@ exports.run = async (t, load) => {
     { id: 't', role: 'tool', content: 'PRIVATE TOOL', timestamp: 3 },
   ] };
   const before = JSON.stringify(parent);
-  const store = new mod.TemporaryChatStore(), chat = store.forParent(parent, 'api');
+  const store = new mod.TemporaryChatStore(), chat = store.forParent(parent);
   const excerpt = mod.makeChatExcerpt(parent, 'a', 'Selected theorem');
   chat.addExcerpts([excerpt, excerpt]);
   t.eq(chat.pending.length, 1, 'duplicate selection is quoted only once');
@@ -21,11 +21,25 @@ exports.run = async (t, load) => {
   t.eq(context.messages.map(m => m.role), ['user'], 'a first question is one user message');
   parent.messages.push({ id: 'later', role: 'user', displayContent: 'LATER MESSAGE', content: 'LATER MESSAGE' });
   t.ok(!JSON.stringify(chat.requestMessages('Next').messages).includes('LATER MESSAGE'), 'the main conversation never joins the side context by itself');
-  t.eq(store.forParent({ ...parent, title: 'Renamed' }, 'api'), chat, 'reopening the same chat resumes the side discussion');
+  t.eq(store.forParent({ ...parent, title: 'Renamed' }), chat, 'reopening the same chat resumes the side discussion');
   t.eq(chat.parentTitle, 'Renamed', 'a resumed discussion follows the main chat title');
   parent.messages.pop();
   t.ok(mod.sideChatTurn('Q', [{ ...excerpt, text: 'a </excerpt> b' }]).includes('a <\\/excerpt> b'), 'quoted text cannot close the tag that marks it as data');
 
+  const isolated = new mod.TemporaryChat('main','title');
+  isolated.messages.push({role:'user',content:'earlier'}, {role:'assistant',content:'<think>PRIVATE</think>answer',status:'complete',reasoning:'PRIVATE'},
+    {role:'user',content:'PRIVATE failed'}, {role:'assistant',content:'PRIVATE partial',status:'cancelled'});
+  isolated.draft='PRIVATE draft'; isolated.addExcerpts([{...excerpt,text:'PRIVATE pending'}]);
+  const snapshot=JSON.stringify([isolated.messages,isolated.pending,isolated.draft]);
+  const summary=await isolated.summarize({async *stream(req){
+    t.ok(!JSON.stringify(req).includes('PRIVATE'),'distillation excludes drafts, pending quotes, reasoning and failed turns');
+    t.eq(req.tools,[],'distillation has no tools');
+    yield {type:'final',text:'Conclusion'};
+  }},options);
+  t.eq(summary,{text:'Conclusion',omitted:1},'incomplete rounds disclosed');
+  t.eq(JSON.stringify([isolated.messages,isolated.pending,isolated.draft]),snapshot,'review does not modify chat or draft');
+  const stoppedSummary=await isolated.summarize({async *stream(){isolated.stop(); yield {type:'final',text:'late'};}},options);
+  t.ok(!stoppedSummary && !isolated.busy,'stop discards late conclusions');
   const requests = [];
   const provider = { async *stream(req) { requests.push(JSON.parse(JSON.stringify(req))); yield { type: 'reasoning', text: 'R' }; yield { type: 'text', text: 'Proof' }; yield { type: 'final', text: 'Proof complete' }; yield { type: 'text', text: 'LATE' }; } };
   await chat.send(provider, 'Explain this step', options);
@@ -46,11 +60,11 @@ exports.run = async (t, load) => {
   await chat.send(provider, '这一步为什么成立？', options);
   t.ok(requests[2].systemPrompt.includes('target="zh"'), 'a Chinese question gets a Chinese reply even in an English UI');
   t.eq(JSON.stringify(parent), before, 'quoting and three side turns leave the main chat untouched');
-  t.ok(store.forParent({ ...parent, id: 'other' }, 'api') !== chat, 'different main chats have separate side contexts');
+  t.ok(store.forParent({ ...parent, id: 'other' }) !== chat, 'different main chats have separate side contexts');
   t.eq(new mod.TemporaryChatStore().get(chat.id), undefined, 'a new plugin lifetime cannot restore a temporary conversation');
 
   // Unfinished turns: kept, marked, retryable.
-  const cancelled = store.forParent({ ...parent, id: 'cancel' }, 'api');
+  const cancelled = store.forParent({ ...parent, id: 'cancel' });
   const slow = { async *stream() { yield { type: 'text', text: 'Partial' }; cancelled.stop(); yield { type: 'text', text: 'Late' }; } };
   await cancelled.send(slow, 'Question', options);
   t.eq(cancelled.messages.at(-1).status, 'cancelled', 'stop is distinct from successful completion');
@@ -81,7 +95,7 @@ exports.run = async (t, load) => {
   t.ok(cancelled.messages.at(-1).status === 'error' && /10 minutes/.test(cancelled.messages.at(-1).error), 'a timeout is an error, not a user stop');
 
   // Rejected questions leave everything as it was.
-  const rejected = store.forParent({ ...parent, id: 'rejected' }, 'api');
+  const rejected = store.forParent({ ...parent, id: 'rejected' });
   rejected.addExcerpts([excerpt]); rejected.draft = 'Draft';
   let threw = false;
   try { await rejected.send(provider, 'x'.repeat(8001), options); } catch { threw = true; }
@@ -91,7 +105,7 @@ exports.run = async (t, load) => {
   t.ok(threw && rejected.messages.length === 0 && rejected.pending.length === 1, 'a question that cannot fit the model is refused before sending');
 
   // Long discussions drop their oldest turns instead of stopping.
-  const long = store.forParent({ ...parent, id: 'long' }, 'api');
+  const long = store.forParent({ ...parent, id: 'long' });
   for (let i = 0; i < 4; i++) long.messages.push({ id: `u${i}`, role: 'user', content: `Q${i} ` + 'w '.repeat(400), status: 'complete', excerpts: [] }, { id: `a${i}`, role: 'assistant', content: `A${i}`, status: 'complete' });
   const fitted = long.requestMessages('Latest', [], 500);
   t.eq(fitted.omitted, 2, 'turns beyond the budget are counted');
@@ -102,7 +116,7 @@ exports.run = async (t, load) => {
   t.eq(mod.makeChatExcerpt(legacy, 'a', 'Answer').question, '', 'legacy expanded user prompts are not silently imported');
   const big = mod.makeChatExcerpt(parent, 'a', 'x'.repeat(13000));
   t.ok(big.truncated && big.text.length === 12000, 'an oversized single quote is truncated explicitly');
-  const bounded = store.forParent({ ...parent, id: 'bounded' }, 'api');
+  const bounded = store.forParent({ ...parent, id: 'bounded' });
   t.throws(() => bounded.addExcerpts(Array.from({ length: 9 }, (_, i) => ({ ...excerpt, id: String(i), text: String(i) }))), 'too many quotes rejected atomically');
   t.eq(bounded.pending.length, 0, 'a failed add leaves the composer unchanged');
   bounded.addExcerpts([{ ...big, question: '' }]);
@@ -112,7 +126,7 @@ exports.run = async (t, load) => {
   t.eq(mod.sideChatBudget('gpt-4', 1000000), 4096, '8k models reserve half their window instead of raising input budget to 8k');
   t.eq(mod.sideChatBudget('unknown', 4000), 2000, 'small user caps are respected');
 
-  const regenerated = store.forParent({ ...parent, id: 'regeneration' }, 'api');
+  const regenerated = store.forParent({ ...parent, id: 'regeneration' });
   await regenerated.send(answered, 'Keep my answer', options);
   const failedRetry = { async *stream() { yield { type: 'text', text: 'Broken replacement' }; yield { type: 'error', error: 'Network failed' }; } };
   await regenerated.retry(failedRetry, options);
@@ -136,7 +150,7 @@ exports.run = async (t, load) => {
   chat.clear();
   t.eq([chat.messages.length, chat.pending.length, chat.draft, chat.omittedTurns], [0, 0, '', 0], 'clear removes conversation, quotes, draft and the omitted-turn count');
   t.eq(chat.requestMessages('Q').messages, [{ role: 'user', content: 'Q' }], 'after clearing, a question goes out on its own');
-  const disposable = store.forParent({ ...parent, id: 'dispose' }, 'api');
+  const disposable = store.forParent({ ...parent, id: 'dispose' });
   const destroy = { async *stream() { store.dispose(); yield { type: 'text', text: 'Must not return' }; } };
   await disposable.send(destroy, 'Question', options);
   t.eq(disposable.messages.length, 0, 'plugin unload erases history and rejects in-flight late text');

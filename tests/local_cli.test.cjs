@@ -36,6 +36,34 @@ exports.run = async (t, load) => {
     const provider=new LocalCliProvider({...endpoint,binaryPath:executable},dir);
     const chunks=[];for await(const chunk of provider.stream({messages:[{role:'user',content:'private fixture'}]}))chunks.push(chunk);
     t.eq(chunks.filter(c=>c.type==='text').map(c=>c.text).join(''),'pong','real child process receives stdin and decodes split JSON lines');
+    const slowExit = path.join(dir,'slow-exit-cli');
+    fs.writeFileSync(slowExit, `#!/usr/bin/env node
+const fs = require('node:fs');
+if (process.argv.includes('--version')) { console.log('fixture'); process.exit(0); }
+process.stdin.resume();
+process.stdin.on('end', () => {
+  console.log(JSON.stringify({type:'item.completed',item:{type:'agent_message',text:'Answer'}}));
+  const wait = setInterval(() => {
+    if (!fs.existsSync('finish-turn')) return;
+    clearInterval(wait);
+    console.log(JSON.stringify({type:'turn.completed',usage:{output_tokens:7}}));
+    const deadline = Date.now() + 2500;
+    const cleanup = setInterval(() => {
+      if (!fs.existsSync('allow-exit') && Date.now() < deadline) return;
+      clearInterval(cleanup);
+      fs.writeFileSync('exited','yes');
+    },10);
+  },10);
+});
+`, {mode:0o755});
+    const slow = new LocalCliProvider({...endpoint,binaryPath:slowExit}, dir).stream({messages:[]});
+    t.eq((await slow.next()).value.text, 'Answer', 'Codex prose is available before the turn is complete');
+    fs.writeFileSync(path.join(dir,'finish-turn'), '');
+    t.eq((await slow.next()).value.usage.output, 7, 'waits for the explicit terminal event and its usage');
+    t.ok((await slow.next()).done && !fs.existsSync(path.join(dir,'exited')), 'turn completion does not wait for CLI stdout or process exit');
+    fs.writeFileSync(path.join(dir,'allow-exit'), '');
+    for (let i = 0; i < 75 && !fs.existsSync(path.join(dir,'exited')); i++) await new Promise(r => setTimeout(r, 10));
+    t.ok(fs.existsSync(path.join(dir,'exited')), 'the finished CLI gets to flush and exit normally');
     const ctl=new AbortController();let count=0;const started=Date.now();
     for await(const chunk of provider.stream({messages:[{role:'user',content:'CANCEL_TEST'}],signal:ctl.signal})){ count++;ctl.abort(); }
     t.ok(count===1&&Date.now()-started<4000,'cancellation terminates owned CLI promptly');

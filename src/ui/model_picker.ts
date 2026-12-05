@@ -9,6 +9,11 @@ export function modelPickerOptions(): PopupOptions {
   };
 }
 
+export function endpointModels(endpoint: Endpoint, selectedModel = ''): string[] {
+  return [...new Set([selectedModel, endpoint.model ?? '', ...(endpoint.availableModels ?? [])]
+    .map(model => model.trim()).filter(Boolean))];
+}
+
 export function modelPickerItems(
   endpoints: Endpoint[],
   selectedEndpointId: string,
@@ -16,10 +21,7 @@ export function modelPickerItems(
   onSelect: (endpoint: Endpoint, model: string) => void | Promise<void>,
 ): PopupItem[] {
   return endpoints.flatMap(endpoint => {
-    const models = [...new Set([
-      endpoint.id === selectedEndpointId ? selectedModel : '',
-      endpoint.model ?? '', ...(endpoint.availableModels ?? []),
-    ].map(model => model.trim()).filter(Boolean))];
+    const models = endpointModels(endpoint, endpoint.id === selectedEndpointId ? selectedModel : '');
     return (models.length ? models : ['']).map(model => ({
       label: model || bi('Default model', '默认模型'),
       section: endpoint.label,

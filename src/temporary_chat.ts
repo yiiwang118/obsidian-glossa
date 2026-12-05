@@ -8,6 +8,7 @@ import { estimateTokens } from './utils/tokens';
 import { buildResponseLanguageHint, inferResponseLanguage } from './utils/translation_target';
 
 export interface ChatExcerpt {
+  pdfAnchors?: import('./utils/selection_anchor').PdfAnchor[];
   id: string;
   messageId: string;
   role: 'user' | 'assistant';
@@ -52,8 +53,10 @@ export function makeChatExcerpt(session: ChatSession, messageId: string, text: s
   const message = session.messages[index];
   if (!message || message.role === 'tool' || !text.trim()) throw new Error(bi('Select a passage in the conversation first.', '请先在对话中选中一段文字。'));
   const question = message.role === 'assistant' ? [...session.messages.slice(0, index)].reverse().find(item => item.role === 'user') : undefined;
+  const origin = question ?? message;
+  const pdfAnchors = [origin.selectionEcho?.pdfAnchor, ...(origin.contextSnapshot ?? []).map(item => item.pdfAnchor)].filter(Boolean);
   const clean = text.trim();
-  return { id: uid(), messageId, role: message.role, text: clean.slice(0, SIDE_CHAT_LIMITS.excerpt),
+  return { ...(pdfAnchors.length ? { pdfAnchors } : {}), id: uid(), messageId, role: message.role, text: clean.slice(0, SIDE_CHAT_LIMITS.excerpt),
     question: question ? sideChatText(question).slice(0, SIDE_CHAT_LIMITS.question) : '', truncated: clean.length > SIDE_CHAT_LIMITS.excerpt };
 }
 
@@ -81,7 +84,7 @@ export function sideChatTurn(question: string, excerpts: readonly ChatExcerpt[])
 
 /** Unfinished answers stay in context, marked, so a follow-up still knows what was asked. */
 function replayedAnswer(answer: TemporaryMessage): string {
-  const text = answer.content.trim();
+  const text = answer.content.replace(/<(think|thinking|reasoning)>[\s\S]*?<\/\1>/gi, '').trim();
   if (answer.status === 'complete') return answer.truncated ? `${text}\n\n[This reply was cut off by the output limit.]` : text;
   if (!text) return answer.status === 'cancelled' ? '[No reply: the user stopped it.]' : '[No reply: the request failed.]';
   return `${text}\n\n[This reply was interrupted and may be incomplete.]`;
@@ -112,8 +115,40 @@ export class TemporaryChat {
   private controller?: AbortController;
   private disposed = false;
   private readonly listeners = new Set<() => void>();
-  constructor(readonly parentId: string, public parentTitle: string, public endpointId: string) {}
-  get busy() { return !!this.controller; }
+  constructor(readonly parentId: string, public parentTitle: string) {}
+  private summaryChat?: TemporaryChat;
+  get busy() { return !!this.controller || !!this.summaryChat; }
+
+  async summarize(provider: LLMProvider, options: SideChatOptions) {
+    if (this.busy || this.disposed) return;
+    const history: TemporaryMessage[] = [];
+    for (let i = 1; i < this.messages.length; i += 2) {
+      const answer = this.messages[i];
+      if (answer.status === 'complete' && !answer.truncated) history.push(this.messages[i-1], answer);
+    }
+    const skipped = (this.messages.length - history.length) / 2;
+    const prompt = bi(
+      'Summarize briefly as conclusions, evidence and open questions. Preserve formulas and existing citations. Respect later corrections, distinguish inference from evidence and never invent sources.',
+      '简短提炼讨论的结论、依据和待解决问题。保留公式与已有引用，以后来的纠正为准，区分推导与原文，不编造来源。');
+    const fork = new TemporaryChat(this.parentId, this.parentTitle);
+    if (!history.length || fork.requestMessages(prompt, [], options.budgetTokens, history).messages.length < 3)
+      throw new Error(bi('No complete exchange fits this model.', '没有可放入模型上下文的完整问答。'));
+    this.summaryChat = fork;
+    try {
+      const work = fork.ask(provider, prompt, [], options, false, history);
+      this.notify();
+      await work;
+      const answer = fork.messages[1];
+      if (this.disposed || answer?.status === 'cancelled') return;
+      if (answer?.status !== 'complete' || answer.truncated)
+        throw new Error(answer?.error || bi('Incomplete summary.', '结论未生成完整。'));
+      return { text: answer.content, omitted: skipped + fork.omittedTurns };
+    } finally {
+      fork.dispose();
+      this.summaryChat = undefined;
+      if (!this.disposed) this.notify();
+    }
+  }
   /** Nothing asked or quoted yet. */
   get fresh() { return !this.messages.length && !this.pending.length; }
   subscribe(listener: () => void): () => void { this.listeners.add(listener); return () => { this.listeners.delete(listener); }; }
@@ -137,7 +172,7 @@ export class TemporaryChat {
     this.messages.length = 0; this.pending.length = 0; this.draft = ''; this.omittedTurns = 0;
     this.notify();
   }
-  stop() { this.controller?.abort(); }
+  stop() { this.controller?.abort(); this.summaryChat?.stop(); }
   dispose() {
     this.disposed = true; this.stop(); this.listeners.clear(); this.messages.length = 0; this.pending.length = 0; this.draft = '';
   }
@@ -178,7 +213,7 @@ export class TemporaryChat {
     return this.ask(provider, user.content, user.excerpts ?? [], options, true);
   }
 
-  private async ask(provider: LLMProvider, prompt: string, excerpts: ChatExcerpt[], options: SideChatOptions, replaceLast: boolean) {
+  private async ask(provider: LLMProvider, prompt: string, excerpts: ChatExcerpt[], options: SideChatOptions, replaceLast: boolean, summaryHistory?: TemporaryMessage[]) {
     if (this.busy || this.disposed) return;
     const text = prompt.trim();
     if (!text || text.length > SIDE_CHAT_LIMITS.prompt) throw new Error(bi('Enter a question of up to 8,000 characters.', '请输入不超过 8,000 字符的问题。'));
@@ -186,7 +221,7 @@ export class TemporaryChat {
     const previous = replaceLast ? this.messages.slice(-2) : [];
     if (history.length >= SIDE_CHAT_LIMITS.turns * 2) throw new Error(bi(`This temporary chat reached ${SIDE_CHAT_LIMITS.turns} turns. Save it as a note, then clear it to continue.`, `临时聊天已满 ${SIDE_CHAT_LIMITS.turns} 轮。可以先保存为笔记，清空后再继续。`));
     // Built before anything changes: a rejected question leaves the chat as it was.
-    const request = this.requestMessages(text, excerpts, options.budgetTokens, history);
+    const request = this.requestMessages(text, excerpts, options.budgetTokens, summaryHistory ?? history);
     const language = inferResponseLanguage({
       currentText: text,
       recentUserTexts: history.filter(message => message.role === 'user').slice(-6).reverse().map(message => message.content),
@@ -284,10 +319,10 @@ export function sideChatMarkdown(chat: TemporaryChat, title: string, now = new D
 /** Deliberately separate from ChatStore: no disk persistence or main-history mutation. */
 export class TemporaryChatStore {
   private readonly chats = new Map<string, TemporaryChat>();
-  forParent(session: ChatSession, endpointId: string): TemporaryChat {
+  forParent(session: ChatSession): TemporaryChat {
     let chat = this.chats.get(session.id);
     if (!chat) {
-      chat = new TemporaryChat(session.id, session.title, endpointId);
+      chat = new TemporaryChat(session.id, session.title);
       this.chats.set(session.id, chat);
     }
     chat.parentTitle = session.title;

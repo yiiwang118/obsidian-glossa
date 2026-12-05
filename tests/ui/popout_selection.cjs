@@ -100,23 +100,24 @@ async function main() {
       const geometry = { left: rect.left, top: rect.top, right: rect.right, bottom: rect.bottom, width: rect.width, height: rect.height };
       controller.showSelectionAction(geometry, [geometry], 'fixture', false);
       const oldAction = document.querySelector('.nc-selection-translation-action');
-      const previousId = oldAction.querySelector('[id]').id;
+      const oldSvg = oldAction.querySelector('svg');
       controller.hideSelectionAction();
       controller.showSelectionAction(geometry, [geometry], 'fixture', false);
       const action = document.querySelector('.nc-selection-translation-action');
-      const gradient = action.querySelector('[id]');
-      const hiddenGradient = document.querySelector('#hidden-brand [id]');
+      const mark = action.querySelector('svg');
+      const bounds = mark.getBBox();
       window.fixtureController = controller;
-      return { count: action.querySelectorAll('svg').length, gradientId: gradient.id, hiddenId: hiddenGradient.id, previousId,
-        reference: action.querySelector('g[stroke]').getAttribute('stroke'), oldConnected: oldAction.isConnected,
-        ownGradient: document.getElementById(gradient.id) === gradient };
+      return { count: action.querySelectorAll('svg').length, oldConnected: oldAction.isConnected,
+        newNode: mark !== oldSvg, resourceReferences: mark.querySelectorAll('[id], [clip-path], [mask]').length,
+        widthRatio: bounds.width / mark.viewBox.baseVal.width, heightRatio: bounds.height / mark.viewBox.baseVal.height,
+        fill: getComputedStyle(mark.querySelector('path')).fill };
     });
     assert.equal(renderState.count, 1);
     assert.equal(renderState.oldConnected, false);
-    assert.equal(renderState.ownGradient, true);
-    assert.notEqual(renderState.gradientId, renderState.hiddenId);
-    assert.notEqual(renderState.gradientId, renderState.previousId);
-    assert.equal(renderState.reference, `url(#${renderState.gradientId})`);
+    assert.equal(renderState.newNode, true);
+    assert.equal(renderState.resourceReferences, 0);
+    assert.ok(renderState.widthRatio >= 0.8 && renderState.heightRatio >= 0.8);
+    assert.notEqual(renderState.fill, 'none');
     await page.screenshot({ path: path.join(output, 'selection-action-remounted.png') });
     await page.locator('.nc-selection-translation-action').screenshot({ path: path.join(output, 'selection-action-detail.png') });
     fs.writeFileSync(path.join(output, 'results.json'), JSON.stringify({ browser: await browser.version(), platform: os.platform(), popout: 'passed', selection: renderState, limitations: 'Chromium fixture, not native Obsidian/PDF.js end-to-end verification' }, null, 2));
@@ -127,13 +128,16 @@ async function main() {
       await page.setContent('<body style="font:16px Arial;background:#f7f8fc;padding:20px"><div style="display:none" id="hidden"></div><p id="label"></p><button id="action" style="background:white;border:2px solid #7ca5f4;border-radius:7px;width:72px;height:72px;padding:8px"></button></body>');
       await page.addScriptTag({ content: legacy });
       await page.evaluate(() => {
-        LegacyDom.setTrustedSvg(document.getElementById('hidden'), GlossaFixture.ICON.bot);
-        LegacyDom.setTrustedSvg(document.getElementById('action'), GlossaFixture.ICON.bot);
+        // Exercise paint-server isolation independently of the detailed mark,
+        // which intentionally no longer needs a gradient or clip-path.
+        window.gradientFixture = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><defs><linearGradient id="fixture-brand-paint"><stop stop-color="#2f86ff"/><stop offset="1" stop-color="#654cf3"/></linearGradient></defs><circle cx="12" cy="12" r="9" fill="url(#fixture-brand-paint)"/></svg>';
+        LegacyDom.setTrustedSvg(document.getElementById('hidden'), gradientFixture);
+        LegacyDom.setTrustedSvg(document.getElementById('action'), gradientFixture);
         document.getElementById('label').textContent = 'Baseline: hidden duplicate gradient ID';
       });
       await page.screenshot({ path: path.join(output, 'selection-icon-baseline.png') });
       await page.evaluate(() => {
-        GlossaFixture.setTrustedSvg(document.getElementById('action'), GlossaFixture.ICON.bot);
+        GlossaFixture.setTrustedSvg(document.getElementById('action'), gradientFixture);
         document.getElementById('label').textContent = 'Fixed: independent gradient reference';
       });
       await page.screenshot({ path: path.join(output, 'selection-icon-fixed.png') });

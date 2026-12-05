@@ -15,6 +15,43 @@ exports.run = async function(t, loadModule) {
     'changing focus to a side-panel leaf does not close selection translation',
   );
 
+  // Exercise the controller with a manual clock and an editor-owned selection.
+  const {activeWindow, activeDocument} = globalThis;
+  const {setTimeout, clearTimeout} = window;
+  let timer, text = 'Selected prose', shown = 0, sent = 0;
+  const settings = {selectionTranslateMode:'button'};
+  const workspace = {getActiveFile:()=>null, getActiveViewOfType:()=>({editor:{getSelection:()=>text}})};
+  try {
+    globalThis.activeWindow = {innerWidth:900, innerHeight:600};
+    globalThis.activeDocument = {getSelection:()=>({rangeCount:0,toString:()=>''})};
+    window.setTimeout = (fn,ms)=>{timer={fn,ms};return 1;};
+    window.clearTimeout = ()=>{timer=undefined;};
+    const controller = new mod.SelectionTranslationController({settings,app:{workspace}});
+    controller.selectionInteractionBlocked = ()=>false;
+    controller.showSelectionAction = ()=>{shown++;};
+    controller.translateSelection = ()=>{sent++;};
+    controller.handlePointerDown({button:0});
+    controller.handleSelectionChange();
+    t.eq(shown,0,'dragging does not show a premature button');
+    controller.handlePointerUp({button:0,clientX:80,clientY:60});
+    controller.handleSelectionChange();
+    t.eq([shown,sent,!!timer],[1,0,false],'release shows one button without waiting or sending');
+    text += ' extended';
+    controller.handleSelectionChange();
+    t.eq(timer.ms,100,'keyboard selection uses a short debounce');
+    settings.selectionTranslateMode = 'auto';
+    timer.fn();
+    t.eq([sent,timer.ms],[0,350],'switching to auto cannot bypass the stable-selection delay');
+    timer.fn();
+    t.eq(sent,1,'stable auto selection submits only once');
+  } finally {
+    Object.assign(window,{setTimeout,clearTimeout});
+    if (activeWindow === undefined) delete globalThis.activeWindow;
+    else globalThis.activeWindow = activeWindow;
+    if (activeDocument === undefined) delete globalThis.activeDocument;
+    else globalThis.activeDocument = activeDocument;
+  }
+
   const popupTarget = { nodeType: 1, parentElement: null, closest: () => null };
   const glossaTarget = {
     nodeType: 1,
@@ -117,11 +154,30 @@ exports.run = async function(t, loadModule) {
     [{ left: 200, top: 100, right: 420, bottom: 160, width: 220, height: 60 }],
   );
   const actionOverlapsSelection = action.left < 420
-    && action.left + 36 > 200
+    && action.left + 26 > 200
     && action.top < 160
-    && action.top + 36 > 100;
+    && action.top + 26 > 100;
   t.eq(actionOverlapsSelection, false, 'selection action is placed outside the selected text');
   t.ok(action.left >= 8 && action.top >= 8, 'selection action remains inside the viewport');
+
+  const box = (left, top, right, bottom) => ({left, top, right, bottom, width:right-left, height:bottom-top});
+  const lines = [box(170, 100, 550, 120), box(70, 120, 550, 140), box(70, 140, 300, 160)];
+  const bounds = box(70, 100, 550, 160);
+  const screen = {width:800, height:600};
+  for (const pointer of [null, {x:170, y:102}, {x:305, y:154}]) {
+    t.eq(mod.selectionTranslationActionPosition(bounds, pointer, screen, lines),
+      {left:274, top:167}, 'forward, backward and keyboard selections use the short last line');
+  }
+  const panel = mod.selectionTranslationPosition(bounds, {width:300, height:200}, screen, lines);
+  t.eq(panel.left + 150, 287, 'popup opens centered under the selection button when space permits');
+  const nearBottom = mod.selectionTranslationActionPosition(bounds, null, {width:800,height:179}, lines);
+  t.ok(nearBottom.top + 26 <= 171 && lines.every(r =>
+    nearBottom.top >= r.bottom || nearBottom.top + 26 <= r.top ||
+    nearBottom.left >= r.right || nearBottom.left + 26 <= r.left), 'bottom fallback avoids selection and viewport edges');
+  t.eq(mod.selectionTranslationActionPosition(box(0,10,12,22), null, screen).left, 8,
+    'short selection at left edge stays reachable');
+  t.eq(mod.selectionTranslationActionPosition(bounds, {x:160,y:220}, screen, []),
+    {left:134,top:227}, 'editors without a DOM selection can use the pointer');
 
   const candidate = { text: 'Test-time training improves inference.', source: 'pdf', file: { path: 'paper.pdf' } };
   t.eq(mod.isSelectionTranslationCandidate(candidate), true, 'PDF prose can trigger selection translation');

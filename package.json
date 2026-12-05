@@ -1,6 +1,6 @@
 {
   "name": "glossa",
-  "version": "1.2.0",
+  "version": "2.0.0",
   "description": "Local-first AI sidebar for context-aware chat, precise note editing, PDF and image analysis, and web research.",
   "main": "main.js",
   "scripts": {
@@ -39,10 +39,11 @@
     "@codemirror/state": "^6.5.0",
     "@codemirror/view": "^6.38.6",
     "@eslint/js": "^9.39.5",
+    "@resvg/resvg-js": "2.6.2",
     "@types/node": "^20",
     "esbuild": "^0.28.1",
     "eslint": "^9.39.5",
-    "eslint-plugin-obsidianmd": "^0.4.2",
+    "eslint-plugin-obsidianmd": "^0.6.0",
     "globals": "^17.7.0",
     "obsidian": "^1.13.1",
     "tslib": "^2.6.0",

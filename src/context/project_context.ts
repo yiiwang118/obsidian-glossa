@@ -24,9 +24,9 @@ export interface ContextFileEntry {
 
 /** Returns the ordered list of context files visible from the active file's directory.
  *  Useful for both prompt construction and UI diagnostics ("which files are loaded?"). */
-export async function discoverContextFiles(app: App): Promise<ContextFileEntry[]> {
+export async function discoverContextFiles(app: App, projectRoot?: string): Promise<ContextFileEntry[]> {
   const af = app.workspace.getActiveFile();
-  const folderPath = af ? af.parent?.path ?? '' : '';
+  const folderPath = projectRoot ?? (af ? af.parent?.path ?? '' : '');
   const segments = folderPath ? folderPath.split('/').filter(Boolean) : [];
 
   // Build the ancestry: root → each folder down to (and including) the active file's folder
@@ -40,6 +40,7 @@ export async function discoverContextFiles(app: App): Promise<ContextFileEntry[]
   const seen = new Set<string>();
   const out: ContextFileEntry[] = [];
   for (const { path: folder, depth } of folders) {
+    if (projectRoot && folder !== projectRoot) continue;
     for (const name of CONTEXT_FILENAMES) {
       const p = folder ? `${folder}/${name}` : name;
       if (seen.has(p)) continue;
@@ -59,8 +60,8 @@ export async function discoverContextFiles(app: App): Promise<ContextFileEntry[]
 /** Render the discovered context files into a single string for system-prompt injection.
  *  Order: shallowest first → deepest last (so deeper instructions appear later and naturally
  *  override earlier ones when the model reads sequentially). */
-export async function loadProjectContext(app: App): Promise<string> {
-  const entries = await discoverContextFiles(app);
+export async function loadProjectContext(app: App, projectRoot?: string): Promise<string> {
+  const entries = await discoverContextFiles(app, projectRoot);
   if (entries.length === 0) return '';
 
   const sections: string[] = [];

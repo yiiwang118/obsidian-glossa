@@ -2,7 +2,7 @@ const path = require('path');
 const deferred = () => { let resolve; const promise = new Promise(r => { resolve = r; }); return { promise, resolve }; };
 exports.run = async (t, load) => {
   const { TemporaryChatStore } = await load(path.resolve(__dirname, '../src/temporary_chat.ts'));
-  const { openTemporaryChat, closeEndedTemporaryChats, TemporaryChatView, VIEW_TYPE_TEMPORARY_CHAT } = await load(path.resolve(__dirname, '../src/ui/temporary_chat_view.ts'), { ItemView: class { async setState() {} onPaneMenu() {} }, normalizePath: p => p });
+  const { openTemporaryChat, closeEndedTemporaryChats, temporaryChatEndpoint, TemporaryChatView, VIEW_TYPE_TEMPORARY_CHAT } = await load(path.resolve(__dirname, '../src/ui/temporary_chat_view.ts'), { ItemView: class { async setState() {} onPaneMenu() {} }, normalizePath: p => p });
   const gate = deferred(), leaves = [], calls = [];
   const plugin = { settings: { activeEndpointId: 'cli', endpoints: [{ id: 'cli', kind: 'codex-cli' }, { id: 'api', kind: 'custom-api', label: 'API' }] }, temporaryChats: new TemporaryChatStore(), app: { workspace: {
     getLeavesOfType: type => type === VIEW_TYPE_TEMPORARY_CHAT ? leaves : [],
@@ -26,7 +26,7 @@ exports.run = async (t, load) => {
   t.eq(calls[0][1].size, { width: 560, height: 740 }, 'opens at a readable compact window size');
   const chat = leaves[0].view.chat;
   t.eq(chat.pending.length, 2, 'both pending selections wait in the same composer');
-  t.eq(chat.endpointId, 'api', 'CLI selection does not expose tools or native storage to temporary chat');
+  t.eq(temporaryChatEndpoint(plugin).id, 'api', 'a CLI main chat does not expose tools or native storage to temporary chat');
   t.ok(calls.some(c => c[0] === 'focus'), 'the composer is focused once the window is open');
   const state = calls.find(c => c[0] === 'state')[1];
   t.eq(Object.keys(state.state), ['id'], 'initial leaf binding contains only an opaque transient identifier');
@@ -54,6 +54,19 @@ exports.run = async (t, load) => {
   synced.refresh();
   t.eq(syncs, 1, 'settings refresh only re-syncs the window');
 
+  // No model picker: the main chat's API model, else the API endpoint it used last, else the first.
+  plugin.settings.endpoints.push({ id: 'api2', kind: 'custom-api', label: 'Second', model: 'm2' });
+  plugin.settings.lastApiEndpointId = 'api2';
+  t.eq(temporaryChatEndpoint(plugin).id, 'api2', 'behind a CLI main chat, the API endpoint used last answers');
+  plugin.settings.activeEndpointId = 'api'; plugin.settings.lastApiEndpointId = 'api2';
+  t.eq(temporaryChatEndpoint(plugin).id, 'api', 'an API main chat lends its own model');
+  plugin.settings.activeEndpointId = 'api2';
+  t.eq(temporaryChatEndpoint(plugin).id, 'api2', 'switching the main chat model moves the next temporary question with it');
+  plugin.settings.endpoints = plugin.settings.endpoints.filter(endpoint => endpoint.kind !== 'custom-api');
+  t.eq(temporaryChatEndpoint(plugin), undefined, 'without an API endpoint nothing is chosen');
+  plugin.settings.endpoints.push({ id: 'api', kind: 'custom-api', label: 'API' }, { id: 'api2', kind: 'custom-api', label: 'Second', model: 'm2' });
+  plugin.settings.activeEndpointId = 'cli'; delete plugin.settings.lastApiEndpointId;
+
   // Nothing to choose in the window itself: the title bar's ⋯ menu holds the rest.
   const items = [];
   const menu = {
@@ -67,16 +80,10 @@ exports.run = async (t, load) => {
   };
   const menuView = new TemporaryChatView({}, plugin);
   menuView.chat = chat; menuView.closed = false; menuView.sync = () => {}; menuView.focusComposer = () => {};
-  plugin.settings.endpoints.push({ id: 'api2', kind: 'custom-api', label: 'Second', model: 'm2' });
   menuView.onPaneMenu(menu, 'more-options');
-  t.eq(items.map(item => item === '—' ? item : item.title), ['Open the source chat', 'Save as note', 'Clear', '—', 'Model', 'API', 'Second · m2'], 'the menu lists the source chat, save, clear and the API models');
-  t.eq([items[1].disabled, items[2].disabled], [true, false], 'nothing to save yet, but pending quotes can be cleared');
-  t.eq(items.slice(5).map(item => item.checked), [true, false], 'the model in use is checked');
-  items[6].click();
-  t.eq(chat.endpointId, 'api2', 'picking another model switches this temporary chat');
-  items.length = 0; plugin.settings.endpoints.pop(); chat.endpointId = 'api';
-  menuView.onPaneMenu(menu, 'more-options');
-  t.ok(!items.some(item => item.label), 'with one API endpoint there is no model to choose');
+  t.eq(items.map(item => item === '—' ? item : item.title), ['Open the source chat', 'Distill conclusions', 'Save as note', 'Clear'], 'the menu lists the source chat, save and clear, and no models even with two API endpoints');
+  t.eq([items[1].disabled, items[2].disabled, items[3].disabled], [true, true, false], 'nothing to save yet, but pending quotes can be cleared');
+  plugin.settings.endpoints.pop();
   const button = () => ({ setAttribute(key, value) { this[key] = value; } });
   menuView.saveAction = button(); menuView.clearAction = button();
   menuView.syncActions();
@@ -99,7 +106,7 @@ exports.run = async (t, load) => {
   t.ok(stopped && !view.chat, 'plugin unload clears the view association without detaching the pane');
 
   // Export must capture the authorized discussion before any asynchronous vault work.
-  const exporting = plugin.temporaryChats.forParent({ ...parent, id: 'export' }, 'api');
+  const exporting = plugin.temporaryChats.forParent({ ...parent, id: 'export' });
   exporting.messages.push({ id: 'uq', role: 'user', content: 'Original question', status: 'complete' }, { id: 'aa', role: 'assistant', content: 'Original answer', status: 'complete', truncated: true });
   const folder = deferred(), saved = [];
   const saveView = new TemporaryChatView({}, plugin);

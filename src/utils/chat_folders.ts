@@ -14,7 +14,7 @@ export function normalizeFolders(value: unknown): ChatFolder[] {
     const name = folderName(f.name);
     if (!name) return [];
     ids.add(f.id);
-    return [{ id: f.id, name, createdAt: typeof f.createdAt === 'number' ? f.createdAt : 0 }];
+    return [{ ...(f.project ? {project: f.project} : {}), id: f.id, name, createdAt: typeof f.createdAt === 'number' ? f.createdAt : 0 }];
   });
 }
 

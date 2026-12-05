@@ -1,3 +1,4 @@
+import type { CliKind } from './providers/cli_apps';
 import type { ToolArguments } from './agent/tool_arguments';
 import type { SourceLanguage } from './utils/translation_target';
 // Mode type kept for backwards-compat with persisted sessions, but the active
@@ -38,6 +39,7 @@ export interface ToolEvent {
 /** Lightweight metadata of a context item — used in saved chats instead of the full content,
  *  so that persisted chat logs do not embed note contents / data URIs. */
 export interface ContextItemRef {
+  pdfAnchor?: import('./utils/selection_anchor').PdfAnchor;
   kind: ContextItem['kind'];
   label: string;
   detail?: string;
@@ -47,6 +49,8 @@ export interface ContextItemRef {
 }
 
 export interface ChatMessage {
+  budgetPaused?: boolean;
+  evidence?: import('./agent/research').Evidence[];
   _mergedInlineThinking?: boolean;
   id: string;
   role: 'user' | 'assistant' | 'tool';
@@ -73,7 +77,7 @@ export interface ChatMessage {
   contextSnapshot?: ContextItemRef[];
   /** For user messages: the quoted selection text included in this turn (if any),
    *  rendered as a collapsible block below the user's message. */
-  selectionEcho?: { text: string; source: string; file?: string };
+  selectionEcho?: { pdfAnchor?: import('./utils/selection_anchor').PdfAnchor; text: string; source: string; file?: string };
   /** For assistant messages: chain-of-thought from reasoner models. Shown as collapsible. */
   reasoningContent?: string;
   /** When true, this assistant message is an auto-compaction summary that REPLACED a
@@ -90,6 +94,7 @@ export interface ChatMessage {
 }
 
 export interface ContextItem {
+  pdfAnchor?: import('./utils/selection_anchor').PdfAnchor;
   id: string;
   kind: 'file' | 'folder' | 'tag' | 'selection' | 'web' | 'recent' | 'dataview' | 'image';
   label: string;
@@ -160,9 +165,10 @@ export interface Endpoint {
   cacheWindowSeconds?: number;
   id: string;
   label: string;
-  kind: 'custom-api' | 'codex-cli' | 'claude-code-cli' | 'grok-cli';
+  kind: 'custom-api' | CliKind;
 
   // custom-api
+  iconAppearance?: { mark?: string; color?: string; style?: 'plain' | 'tint' | 'outline' };
   baseUrl?: string;
   apiKey?: string;
   model?: string;
@@ -375,7 +381,6 @@ export interface GlossaSettings {
   customSlashCommands: SlashCommand[];
   customPrompts: CustomPrompt[];
 
-  showCostBar: boolean;
   maxContextTokens: number;
   warnTokenThreshold: number;
 
@@ -516,7 +521,6 @@ export const DEFAULT_SETTINGS: GlossaSettings = {
   autoAttachSelection: true,
   customSlashCommands: [],
   customPrompts: [],
-  showCostBar: true,
   maxContextTokens: 1_000_000,
   warnTokenThreshold: 500_000,
   agentMaxSteps: 20,
@@ -602,6 +606,7 @@ export interface CompactSnapshot {
 }
 
 export interface ChatFolder {
+  project?: import('./context/research_project').ResearchProject;
   id: string;
   name: string;
   createdAt: number;
@@ -638,6 +643,7 @@ export interface RunDiagnostic {
 }
 
 export interface ChatSession {
+  pendingWrites?: import('./agent/write_receipts').WriteReceipt[];
   subtasks?: import('./agent/subtasks').SubtaskRecord[];
   id: string;
   title: string;

@@ -4,6 +4,10 @@ import type { ToolArguments } from '../agent/tool_arguments';
 import { scalarText, dataRecord, errorMessage } from '../utils/unknown_data';
 import { excerptSourceText, makeChatExcerpt, type ChatExcerpt } from '../temporary_chat';
 import { openTemporaryChat } from './temporary_chat_view';
+import { applyChatFontVars, formatElapsed, reasoningLabel, thinkingLabel } from './chat_surface';
+import { revealPdf } from './pdf_region';
+import type { PdfAnchor } from '../utils/selection_anchor';
+import { pdfPageCitation } from '../utils/source_citations';
 import { selectedChatPassages } from './chat_excerpt_selection';
 import { activeQuestionIndex } from './thread_rail';
 import { IdleCompactor, idleCompactDelay, cacheablePrefix, requestPromptTokens } from '../agent/idle_compaction';
@@ -26,23 +30,27 @@ import {
 } from '../context/sources';
 import { BUILTIN_SLASH_COMMANDS, applySlashTemplate, slashCommandTitle } from '../commands/slash';
 import { Popup, type PopupItem, type PopupOptions } from './popup';
-import { modelPickerItems, modelPickerOptions } from './model_picker';
+import { paintPermissionTrigger, showPermissionMenu } from './permission_picker';
+import { endpointModels, modelPickerItems, modelPickerOptions } from './model_picker';
 import { cliModelItems } from './cli_picker';
 import { openEffortModal } from './effort_modal';
-import { CLI_BRAND_ICONS, CLI_TERMINAL_ICON, CLI_PROVIDER_LABELS } from './cli_icons';
+import { CLI_BRAND_ICONS, CLI_TERMINAL_ICON } from './cli_icons';
+import { CLI_APPS, CLI_KINDS } from '../providers/cli_apps';
 import { cliModelLabel, reconcileCliEffort } from '../providers/cli_catalog';
 import { renderEditSummary } from './edit_summary';
 import { openLearningModal } from './learning_modal';
 import { correctionContext } from '../agent/learning_contract';
 import { summarizeToolActivity } from '../utils/tool_activity';
-import { ICON, AURORA_ORB_SVG } from './icons';
+import { ICON, GLOSSA_LOGO_SVG } from './icons';
 import { el, clear, uid, debounce, setStyle, setVars, setTrustedSvg } from '../utils/dom';
 import { estimateTokens, formatTokenCount } from '../utils/tokens';
 import { buildProvider, supportsNativePdfInput } from '../providers/registry';
 import type { ChatMessage, ContextItem, ContextItemRef, ChatSession, Endpoint, ToolEvent, PlanItem } from '../types';
 import { effectiveProxy, modelContextWindow, customEffortValue } from '../types';
-import { reasoningProfile, requiresReasoningReplay, selectedReasoningEntry, type ReasoningProfile } from '../providers/reasoning_catalog';
-import { CustomApiProvider } from '../providers/custom_api';
+import { reasoningProfile, requiresReasoningReplay, selectedReasoningEntry } from '../providers/reasoning_catalog';
+import { paintProviderIcon, providerIcon } from './provider_icon';
+import { editProviderIcon } from './provider_icon_modal';
+import { renderEffortSlider } from './effort_slider';
 import type { ChatRequest, MessageInput } from '../providers/types';
 import { runAgentLoop } from '../agent/loop';
 import { beginRun, appendRunEvent, isRunOpen, type RunJournal } from '../agent/run_journal';
@@ -86,6 +94,10 @@ import {
   pdfReadTaskForPrompt,
 } from '../utils/context_policy';
 import { shouldReuseRecentVisualContext, visualContinuityHint } from '../utils/visual_context';
+import { RunBudget } from '../agent/run_limits';
+import { reserveWrite, inspectWrites, expectedWrite } from '../agent/write_receipts';
+import { researchTools, type Evidence } from '../agent/research';
+import { projectScope, projectPrompt, type ResearchProject } from '../context/research_project';
 import { loadProjectContext } from '../context/project_context';
 import { preparePastedImage } from '../utils/image';
 import {
@@ -108,11 +120,6 @@ function makeButtonLike(el: HTMLElement, label?: string) {
     e.preventDefault();
     el.click();
   });
-}
-
-function normalizeModelList(models: string[]): string[] {
-  return [...new Set(models.map(m => String(m).trim()).filter(Boolean))]
-    .sort((a, b) => a.localeCompare(b, undefined, { sensitivity: 'base', numeric: true }));
 }
 
 const HIDDEN_TOOL_EVENTS = new Set(['attempt_completion']);
@@ -370,7 +377,6 @@ export class GlossaView extends ItemView {
   inputEl: HTMLTextAreaElement;     // public so /commands can populate it
   private inputWrap: HTMLElement;   // composer card — Aurora ring lives on it
   private submitBtn: HTMLButtonElement;
-  private costBar: HTMLElement;
 
   // State
   private session: ChatSession;
@@ -499,8 +505,6 @@ export class GlossaView extends ItemView {
     });
     this.renderEmpty();
     this.buildInput();
-    this.costBar = el('div', { className: 'nc-cost-bar', parent: this.rootEl });
-    this.renderCostBar();
 
     this.ctx.on(() => { this.renderContextBar(); this.updateTokenBadge(); });
 
@@ -514,6 +518,11 @@ export class GlossaView extends ItemView {
     this.registerEvent(this.app.workspace.on('active-leaf-change', () => { void this.refreshAutoContext(); }));
     this.registerEvent(this.app.workspace.on('file-open', () => { void this.refreshAutoContext(); }));
     this.registerEvent(onHostEvent(this.app.workspace, 'editor-selection-change', () => this.refreshSelection()));
+    // Capture before focus collapses the DOM range, even inside the debounce window.
+    this.registerDomEvent(this.containerEl, 'pointerdown', event => {
+      if (event.target === this.inputEl && !this.currentSelection && activeDocument.getSelection()?.toString().trim())
+        this.refreshSelection();
+    });
     activeDocument.addEventListener('selectionchange', this.onDomSelectionChange);
 
     // Re-render any header / input chrome whose strings come from `t()` when
@@ -537,13 +546,10 @@ export class GlossaView extends ItemView {
     if (rebuiltHeader) this.rootEl.insertBefore(rebuiltHeader, this.planBoardEl);
     // Input area
     const inputWrap = this.rootEl.querySelector('.nc-input-wrap'); inputWrap?.remove();
-    const costBar = this.costBar; costBar.remove();
     this.buildInput();
-    this.rootEl.appendChild(costBar);
     if (this.inputEl) this.inputEl.value = inputBackup;
     // Empty-state placeholder if we're still on a fresh session
     if (this.session.messages.length === 0) this.renderEmpty();
-    this.renderCostBar();
     this.refreshFromSettings();
   }
 
@@ -571,14 +577,7 @@ export class GlossaView extends ItemView {
    *  actually want; differential scaling was over-engineered. */
   applyCssVars() {
     if (!this.rootEl) return;
-    const size = Math.max(11, Math.min(18, this.plugin.settings.reasoningFontSize ?? 13));
-    setVars(this.rootEl, { ['--nc-base-font']: `${size}px` });
-    setVars(this.rootEl, { ['--nc-reasoning-font']: `${size}px` });
-    // Derived ratios so everything scales together: small captions, header,
-    // pills. Pinned to the base via em values whenever possible, but these
-    // explicit-px feeders cover spots that need integer rounding for crispness.
-    setVars(this.rootEl, { ['--nc-font-sm']: `${Math.max(10, size - 2)}px` });
-    setVars(this.rootEl, { ['--nc-font-xs']: `${Math.max(9, size - 3)}px` });
+    applyChatFontVars(this.rootEl, this.plugin.settings.reasoningFontSize);
   }
 
   async onClose() {
@@ -675,7 +674,6 @@ export class GlossaView extends ItemView {
     this.updateModelBtn();
     this.updateModeToggle();
     this.updateUpdatePill();
-    this.renderCostBar();
     this.refreshComposerPills?.();
     this.updateRuntimeButton();
     this.ensureCliCatalog();
@@ -875,7 +873,12 @@ export class GlossaView extends ItemView {
     window.setTimeout(() => el.remove(), 140);
   }
 
-  private openPluginSettings() {
+  private modelSetupHint(): PopupItem {
+    return { label: bi('Set up models in Settings…', '前往设置配置模型…'), onSelect: () => this.openPluginSettings(true) };
+  }
+
+  private openPluginSettings(providers = false) {
+    if (providers) this.plugin.settingsTab?.selectProviders();
     const settings = hostSettings(this.app);
     settings?.open?.();
     settings?.openTabById?.(this.plugin.manifest.id);
@@ -930,18 +933,10 @@ export class GlossaView extends ItemView {
     menu.showAtPosition({ x: rect.left, y: rect.bottom + 4 });
   }
 
-  private effectiveContextWindow(model: string | undefined | null = this.activeEndpoint()?.model): {
-    maxCtx: number;
-    inferred: number | null;
-    settingsMax: number;
-    source: 'model' | 'settings';
-  } {
-    const settingsMax = this.plugin.settings.maxContextTokens;
+  private effectiveContextWindow(model: string | undefined | null = this.activeEndpoint()?.model): number {
+    const limit = this.plugin.settings.maxContextTokens;
     const inferred = modelContextWindow(model);
-    if (inferred && inferred > 0) {
-      return { maxCtx: Math.min(inferred, settingsMax), inferred, settingsMax, source: 'model' };
-    }
-    return { maxCtx: settingsMax, inferred: null, settingsMax, source: 'settings' };
+    return inferred && inferred > 0 ? Math.min(inferred, limit) : limit;
   }
 
   /* ============================================================
@@ -1019,14 +1014,30 @@ export class GlossaView extends ItemView {
 
   private currentContextFile(): TFile | null {
     const active = this.app.workspace.getActiveFile();
-    if (active) return active;
+    const project = this.session?.folderId ? this.plugin.store.listFolders().find(f=>f.id===this.session.folderId)?.project : undefined;
+    const visible = (p:string) => !project?.enabled || p.startsWith(project.root+'/');
+    if (active) return visible(active.path) ? active : null;
     const path = this.ctx.list().find(item => item.isCurrent)?.detail;
-    if (!path) return null;
+    if (!path || !visible(path)) return null;
     const file = this.app.vault.getAbstractFileByPath(path);
     return file instanceof TFile ? file : null;
   }
 
+  attachRegion(item: ContextItem) {
+    this.currentSelection = null;
+    this.renderSelectionPreview();
+    this.ctx.add(item);
+    this.inputEl.focus();
+  }
+
+  private pdfJump(parent: HTMLElement, anchor: PdfAnchor) {
+    const label = bi('Page ', '第 ') + anchor.page + bi('', ' 页') + (anchor.selection || anchor.rect ? bi(' · selection', ' · 选区') : '');
+    const button = el('button', { type: 'button', parent, className: 'nc-source-jump', text: label, title: anchor.path });
+    button.onclick = () => { void revealPdf(this.app, anchor).catch(e => new Notice(errorMessage(e))); };
+  }
+
   private refreshSelection() {
+    if (this.viewClosed) return;
     if (!this.plugin.settings.autoAttachSelection) {
       this.currentSelection = null;
       this.renderSelectionPreview();
@@ -1035,10 +1046,13 @@ export class GlossaView extends ItemView {
     }
     const sel = getCurrentSelection(this.app);
     if (sel && sel.text.trim().length >= 2) {
-      const sameSelection = this.currentSelection
-        && this.currentSelection.text === sel.text
-        && this.currentSelection.source === sel.source
-        && this.currentSelection.file?.path === sel.file?.path;
+      const prev = this.currentSelection;
+      const sameSelection = prev && prev.text === sel.text && prev.source === sel.source
+        && prev.file?.path === sel.file?.path && prev.sourceElement === sel.sourceElement
+        && prev.pdfAnchor?.page === sel.pdfAnchor?.page && prev.pdfAnchor?.modified === sel.pdfAnchor?.modified
+        && prev.pdfAnchor?.selection?.join(',') === sel.pdfAnchor?.selection?.join(',')
+        && prev.editorRange?.view === sel.editorRange?.view
+        && prev.editorRange?.from.line === sel.editorRange?.from.line && prev.editorRange?.from.ch === sel.editorRange?.from.ch;
       if (!sameSelection) {
         this.currentSelection = sel;
         this.renderSelectionPreview();
@@ -1046,11 +1060,10 @@ export class GlossaView extends ItemView {
       }
       return;
     }
-    // Selection is empty. Only KEEP the existing one if the user is *actively typing*
-    // in our chat textarea (i.e., the textarea is the focused element). Any other focus
-    // state — editor pane, status bar, ribbon, another sidebar — counts as "deselected".
-    const typingInChat = activeDocument.activeElement === this.inputEl;
-    if (!typingInChat) {
+    // Keep the attached quote while the user types, inspects it or picks a shortcut.
+    const focused = activeDocument.activeElement;
+    const usingComposer = focused === this.inputEl || this.selectionPreviewEl?.contains(focused) || this.emptyEl?.contains(focused);
+    if (!usingComposer) {
       if (this.currentSelection) {
         this.currentSelection = null;
         this.renderSelectionPreview();
@@ -1064,6 +1077,7 @@ export class GlossaView extends ItemView {
   }
 
   private renderSelectionPreview() {
+    this.emptyEl?.classList.toggle('has-selection', !!this.currentSelection);
     if (!this.selectionPreviewEl) return;
     clear(this.selectionPreviewEl);
     this.updateInputPlaceholder();
@@ -1092,9 +1106,25 @@ export class GlossaView extends ItemView {
     }
     el('span', { className: 'nc-selection-preview-chars', text: bi(`${text.length.toLocaleString()} chars${lineCount > 1 ? ` · ${lineCount.toLocaleString()} lines` : ''}`, `${text.length.toLocaleString()} 字符${lineCount > 1 ? ` · ${lineCount.toLocaleString()} 行` : ''}`), parent: meta });
     el('div', { className: 'nc-selection-preview-text', text: preview, title: text.length > preview.length ? text.slice(0, 1200) : undefined, parent: body });
+    if (sel.pdfAnchor) this.pdfJump(meta, sel.pdfAnchor);
+    else if (sel.file) {
+      const jump = el('button', { type: 'button', parent: meta, className: 'nc-source-jump', text: bi('Show source', '定位原文') });
+      jump.onclick = () => {
+        if (sel.editorRange && sel.editorRange.view.file === sel.file) {
+          const { view, from, to } = sel.editorRange;
+          if (view.editor.getRange(from, to) === sel.text) {
+            void this.app.workspace.revealLeaf(view.leaf);
+            view.editor.scrollIntoView({ from, to }, true);
+            return;
+          }
+        }
+        if (sel.sourceElement?.isConnected) sel.sourceElement.scrollIntoView({ block: 'center' });
+        else void this.app.workspace.openLinkText(sel.file.path, '');
+      };
+    }
     const close = el('button', { className: 'nc-selection-preview-close', parent: this.selectionPreviewEl, title: bi('Detach selection', '移除选中内容'), type: 'button', attrs: { 'aria-label': bi('Detach selection', '移除选中内容') } });
     setTrustedSvg(close, ICON.x);
-    close.onclick = () => { this.currentSelection = null; this.renderSelectionPreview(); };
+    close.onclick = () => { this.currentSelection = null; this.renderSelectionPreview(); this.updateTokenBadge(); };
   }
 
   private updateInputPlaceholder() {
@@ -1146,16 +1176,20 @@ export class GlossaView extends ItemView {
   }
 
   private contextBarSig = '';
+  refreshProjectLabel() { this.renderContextBar(); }
   private renderContextBar() {
     if (!this.contextBarEl) return;
     // Skip the re-render (and its fade-in animation) when the visible pills are unchanged.
-    const sig = this.ctx.list().map(it => `${it.kind}:${it.label}:${it.detail}:${it.pinned ? 1 : 0}:${it.isCurrent ? 1 : 0}`).join('|');
+    const folder = this.session?.folderId && this.plugin.store.listFolders().find(f=>f.id===this.session.folderId);
+    const project = folder && folder.project?.enabled ? folder.project : undefined;
+    const sig = (project ? folder.name+'|'+project.root+'|' : '') + this.ctx.list().map(it => `${it.kind}:${it.label}:${it.detail}:${it.pinned ? 1 : 0}:${it.isCurrent ? 1 : 0}`).join('|');
     if (sig === this.contextBarSig) return;
     this.contextBarSig = sig;
     clear(this.contextBarEl);
     const items = this.ctx.list();
     const explicit = items.filter(it => !it.isCurrent);
-    const current = items.filter(it => it.isCurrent);
+    if (project) el('span',{parent:this.contextBarEl,className:'nc-project-label',text:folder.name,title:project.root});
+    const current = items.filter(it => it.isCurrent && (!project || it.detail?.startsWith(project.root+'/')));
     const groups: Array<[string, ContextItem[]]> = [];
     if (explicit.length) groups.push([bi('Attached', '附件'), explicit]);
     if (current.length) groups.push(['', current]);
@@ -1241,47 +1275,32 @@ export class GlossaView extends ItemView {
     this.resetThreadRail();
     this.renderedLatest = true;
     this.emptyEl = el('div', { className: 'nc-empty', parent: this.messagesEl });
-    // Aurora orb — replaces the prior bot glyph as the hero artwork.
-    // Breathing scale animation lives entirely in CSS (.g-orb-halo, .g-orb-core)
-    // so this method stays pure DOM.
-    const orb = el('div', { className: 'nc-empty-icon nc-empty-orb', parent: this.emptyEl });
-    setTrustedSvg(orb, AURORA_ORB_SVG);
-    // Title wordmark styling lives in CSS so theme refinements stay centralized.
-    el('div', { className: 'nc-empty-title', text: t('empty_title'), parent: this.emptyEl });
+    this.emptyEl.classList.toggle('has-selection', !!this.currentSelection);
+    const brand = el('div', { className: 'nc-empty-brand', parent: this.emptyEl });
+    setTrustedSvg(brand, GLOSSA_LOGO_SVG);
+    el('span', { className: 'nc-empty-title', text: t('empty_title'), parent: brand });
 
-    // Chips live in a group container with a list role so screen readers
-    // announce them as "List, 4 items"; each chip is a button so Tab
-    // navigation works and Enter activates (matches click semantics).
-    const chips = el('div', { className: 'nc-example-chips', parent: this.emptyEl, attrs: { role: 'list' } });
-    const examples = [
-      { cmd: '/translate', text: bi('Translate the selection',     '翻译选中段落') },
-      { cmd: '/summarize', text: bi('Summarise the current note',   '总结当前笔记') },
-      { cmd: '/explain',   text: bi('Explain the selected concept', '解释选中的概念') },
-      { cmd: '@',          text: bi('Attach another note as context', '把另一篇笔记加进上下文') },
+    const actions = el('div', { className: 'nc-example-chips', parent: this.emptyEl,
+      attrs: { role: 'group', 'aria-label': bi('Chat shortcuts', '聊天快捷操作') } });
+    const shortcuts = [
+      { cmd: '/summarize', label: bi('Extract key points', '提炼要点'), icon: ICON.outline },
+      { cmd: '/diagram', label: bi('Map ideas', '梳理成图'), icon: ICON.branch, scope: 'note' },
+      { cmd: '/explain', label: bi('Explain concept', '解释概念'), icon: ICON.brain, scope: 'selection' },
+      { cmd: '/translate', label: bi('Translate text', '翻译原文'), icon: ICON.languages },
+      { cmd: '@', label: bi('Attach note', '引用笔记'), icon: ICON.link },
     ];
-    examples.forEach((ex, i) => {
-      // <button> so keyboard nav + screen reader semantics come for free
-      // (was <div>, which screen readers skipped entirely).
-      const chip = activeWindow.createEl('button');
-      chip.className = 'nc-example-chip';
-      chip.type = 'button';
-      chip.setAttribute('role', 'listitem');
-      chip.setAttribute('aria-label', `${ex.cmd} — ${ex.text}`);
-      chips.appendChild(chip);
-      setVars(chip, { ['--g-stagger']: `${i * 60}ms` });
-      el('span', { className: 'nc-example-chip-cmd', text: ex.cmd, parent: chip });
-      el('span', { className: 'nc-example-chip-text', text: ex.text, parent: chip });
-      const arrow = el('span', { className: 'nc-example-chip-arrow', parent: chip });
-      setTrustedSvg(arrow, ICON.arrowRight);
-      const fire = () => {
-        this.inputEl.value = ex.cmd + (ex.cmd === '@' ? '' : ' ');
+    for (const { cmd, label, icon, scope } of shortcuts) {
+      const button = el('button', { type: 'button', className: 'nc-example-chip', parent: actions,
+        title: label, attrs: { 'data-command': cmd, 'aria-label': label } });
+      if (scope) button.dataset.scope = scope;
+      const glyph = el('span', { className: 'nc-shortcut-glyph', parent: button, attrs: { 'aria-hidden': 'true' } });
+      setTrustedSvg(glyph, icon);
+      button.onclick = () => {
+        this.inputEl.value = cmd === '@' ? cmd : cmd + ' ';
         this.inputEl.focus();
         this.inputEl.dispatchEvent(new Event('input'));
       };
-      chip.onclick = fire;
-      // Keyboard activation is automatic for <button>, but we also handle
-      // Space the same way for visual parity with Enter.
-    });
+    }
   }
 
   /* ============================================================
@@ -1497,6 +1516,7 @@ export class GlossaView extends ItemView {
 
     // Selection echo (user-side): show the quoted snippet that went into the prompt.
     if (m.role === 'user' && m.selectionEcho) {
+      if (m.selectionEcho.pdfAnchor) this.pdfJump(wrap, m.selectionEcho.pdfAnchor);
       const echo = el('details', { className: 'nc-selection-echo', parent: wrap });
       const src = this.selectionSourceLabel(m.selectionEcho.source);
       const lines = this.selectionLineCount(m.selectionEcho.text);
@@ -1542,6 +1562,7 @@ export class GlossaView extends ItemView {
     this.railResizeObserver?.observe(wrap);
     this.registerThreadRailItem(m, ui);
 
+    this.renderEvidence(wrap,m);
     this.renderMessageActions(wrap, m);
     ui.actionsEl = wrap.querySelector('.nc-msg-actions');
 
@@ -1725,6 +1746,7 @@ export class GlossaView extends ItemView {
     const box = el('div', { className: 'nc-message-attachments', parent });
     for (const it of items) {
       const chip = el('span', { className: `nc-message-attachment ${it.kind}`, title: it.detail || it.label, parent: box });
+      if (it.pdfAnchor) this.pdfJump(chip, it.pdfAnchor);
       const icon = el('span', { className: 'nc-message-attachment-icon', parent: chip });
       setTrustedSvg(icon, pillIcon({ kind: it.kind } as ContextItem));
       el('span', { className: 'nc-message-attachment-label', text: it.label, parent: chip });
@@ -1771,7 +1793,7 @@ export class GlossaView extends ItemView {
     if (!session.plan?.some(shouldClose)) return;
     session.plan = session.plan.map(p => {
       if (!shouldClose(p)) return p;
-      if (status === 'completed') return { ...p, status: 'completed' as const };
+      if (status === 'completed') return { ...p, status: 'pending' as const };
       const stopped = /\s\(stopped\)$/.test(p.content) ? p.content : `${p.content} (stopped)`;
       return { ...p, content: stopped, status: 'pending' as const };
     });
@@ -1837,7 +1859,7 @@ export class GlossaView extends ItemView {
     for (let i = this.session.messages.length - 1; i >= 0; i--) {
       const m = this.session.messages[i];
       for (const ev of m.toolEvents ?? []) {
-        if (ev.name === 'todo_write' && Array.isArray(ev.args?.items)) {
+        if (ev.status === 'success' && ev.name === 'todo_write' && Array.isArray(ev.args?.items)) {
           recovered = ev.args.items.map((it) => ({
             content: String(it?.content ?? ''),
             activeForm: typeof it?.activeForm === 'string' ? it.activeForm : undefined,
@@ -1982,72 +2004,42 @@ export class GlossaView extends ItemView {
       if (ev.endedAt) (card).dataset.endedAt = String(ev.endedAt);
     }
     this.updateToolStackCollapse(ui.toolStack);
+    this.compactProcessForTurn(ui.msg.turnId);
     this.scrollToBottom();
   }
 
-  /** When a stack has 5+ cards AND every one is success (no error/denied/running),
-   *  auto-collapse to a single "⚙ Ran N tools · Xs · all ✓" summary line. Below
-   *  the threshold, just show the cards. Any pending/failed state keeps the
-   *  stack fully expanded — those need to stay visible.
-   *
-   *  Clicking the summary toggles expansion. */
+  private toolProgress(events: ToolEvent[]) {
+    const done = summarizeToolActivity(events.filter(e => e.status === 'success'));
+    const live = events.filter(e => e.status === 'running' || e.status === 'pending');
+    const current = live.find(e => e.status === 'running') ?? live[0];
+    if (!current) return done;
+    const detail = activityDescriptionFor(current.name, current.args);
+    return [(current.status === 'pending' ? bi('Pending · ', '待执行 · ') : '') + detail,
+      live.length > 1 ? '+' + (live.length - 1) : '', done].filter(Boolean).join(' · ');
+  }
+
   private updateToolStackCollapse(stack: HTMLElement) {
-    // Aurora v0.4: threshold lowered from 5 to 3 so most multi-tool turns
-    // present as a single ribbon by default. 1-2 cards still expand inline
-    // (a "🔧 2 actions ▾" ribbon for two would feel like over-collapsing).
-    const AUTO_COLLAPSE = 3;
-    const cards = Array.from(stack.querySelectorAll(':scope > [data-tool-id]'))
-      .filter(isHTMLElementNode);
-    stack.querySelector(':scope > .nc-tool-stack-summary')?.remove();
-    stack.querySelector(':scope > .nc-tool-stack-more')?.remove();
-
-    const allDone = cards.every(c => {
-      const s = c.querySelector('.nc-tool-event-status');
-      return s && (s.classList.contains('success'));
-    });
-    const hasFailure = cards.some(c => c.querySelector('.nc-tool-event-status.error, .nc-tool-event-status.denied'));
-    const shouldCollapse = cards.length >= AUTO_COLLAPSE && allDone && !stack.classList.contains('expanded');
-
-    if (!shouldCollapse) {
-      stack.classList.remove('truncated');
-      for (const c of cards) c.classList.remove('hidden');
-      if (cards.length >= AUTO_COLLAPSE && allDone) {
-        // Currently expanded — offer a collapse pill back to the summary.
-        const collapse = el('button', { className: 'nc-tool-stack-more nc-tool-stack-collapse', parent: stack });
-        collapse.type = 'button';
-        el('span', { className: 'nc-tool-stack-more-label', text: bi(`Collapse · ${cards.length} tools`, `收起 · ${cards.length} 个工具`), parent: collapse });
-        collapse.onclick = () => { stack.classList.remove('expanded'); this.updateToolStackCollapse(stack); };
-      }
-      return;
+    const cards = Array.from(stack.querySelectorAll(':scope > [data-tool-id]')).filter(isHTMLElementNode);
+    const events = cards.map(card => this.toolCardEvents.get(card));
+    const foldable = cards.length >= 2 && events.every(e => e && ['success','running','pending'].includes(e.status));
+    const expanded = stack.classList.contains('expanded');
+    const folded = foldable && !expanded;
+    stack.classList.toggle('truncated', folded);
+    stack.parentElement?.classList.toggle('nc-folded-live-tools', folded && events.some(e => e.status !== 'success'));
+    for (const card of cards) card.classList.toggle('hidden', folded);
+    let summary = stack.querySelector<HTMLButtonElement>(':scope > .nc-tool-stack-summary');
+    if (!foldable) { summary?.remove(); return; }
+    if (!summary) {
+      summary = el('button', { className: 'nc-tool-stack-summary', type: 'button' });
+      stack.prepend(summary);
+      summary.onclick = () => { stack.classList.toggle('expanded'); this.updateToolStackCollapse(stack); };
     }
-
-    // Collapsed state: hide all tool cards, show summary line.
-    for (const c of cards) c.classList.add('hidden');
-    stack.classList.add('truncated');
-    let totalMs = 0;
-    for (const c of cards) {
-      const started = parseInt((c).dataset.startedAt ?? '0');
-      const ended = parseInt((c).dataset.endedAt ?? `${Date.now()}`);
-      if (started && ended >= started) totalMs += ended - started;
-    }
-    const dur = totalMs < 1000 ? `${totalMs}ms` : `${(totalMs / 1000).toFixed(1)}s`;
-    const summary = el('button', { className: 'nc-tool-stack-summary', parent: stack });
-    summary.type = 'button';
-    summary.setAttribute('aria-expanded', 'false');
-    el('span', { className: 'nc-tool-stack-summary-icon', text: '⚙', parent: summary });
-    const activity = summarizeToolActivity(cards.flatMap(card => {
-      const event = this.toolCardEvents.get(card);
-      return event ? [event] : [];
-    }));
-    summary.appendText(` ${activity} · ${dur} · `);
-    el('span', { className: 'nc-tool-stack-summary-ok', text: '✓', parent: summary });
-    summary.appendText(' ');
-    el('span', { className: 'nc-tool-stack-summary-chev', text: '▸', parent: summary });
-    summary.onclick = () => { summary.setAttribute('aria-expanded', 'true'); stack.classList.add('expanded'); this.updateToolStackCollapse(stack); };
-    if (hasFailure) {
-      const okLabel = summary.querySelector('.nc-tool-stack-summary-ok');
-      if (okLabel) okLabel.textContent = bi('Some failed', '部分失败');
-    }
+    const done = events.every(e => e.status === 'success');
+    const duration = events.reduce((sum,e) => sum + Math.max(0,(e.endedAt ?? e.startedAt)-e.startedAt),0);
+    const label = this.toolProgress(events) + (done ? ' · ' + (duration/1000).toFixed(1) + 's ✓' : '');
+    summary.setAttribute('aria-expanded', String(expanded));
+    summary.title = label;
+    summary.textContent = (expanded ? '▾ ' : '▸ ') + label;
   }
 
   private compactProcessForTurn(turnId: string | undefined) {
@@ -2060,7 +2052,7 @@ export class GlossaView extends ItemView {
       const hasProcessTools = (ui.msg.toolEvents ?? []).some(shouldRenderToolEvent);
       const hasReasoning = !!ui.msg.reasoningContent?.trim();
       const hasBodyText = !!ui.msg.content?.trim();
-      return hasProcessTools || (hasReasoning && !hasBodyText);
+      return !ui.msg.budgetPaused && !ui.msg.evidence?.length && (hasProcessTools || (hasReasoning && !hasBodyText));
     });
     if (processUis.length < 2) return;
 
@@ -2069,21 +2061,25 @@ export class GlossaView extends ItemView {
     // they must keep the Glossa role even if the first segment was a preamble
     // or continuation whose role is normally hidden.
     first.wrap.classList.add('nc-process-has-role');
-    first.wrap.querySelector(':scope > .nc-process-summary')?.remove();
+    const previous = first.wrap.querySelector(':scope > .nc-process-summary');
+    const wasExpanded = previous?.classList.contains('expanded') ?? false;
+    previous?.remove();
     for (const ui of processUis) {
       ui.wrap.classList.remove('nc-process-folded-away', 'nc-process-anchor', 'nc-process-expanded');
     }
+    if (processUis.some(ui => ui.wrap.querySelector('.nc-inline-approval'))) return;
     const events = processUis.flatMap(ui => (ui.msg.toolEvents ?? []).filter(shouldRenderToolEvent));
-    if (events.some(event => event.status !== 'success')) return;
+    if (events.some(event => !['success','running','pending'].includes(event.status))) return;
 
     const reasoningCount = processUis.filter(ui => ui.msg.reasoningContent?.trim()).length;
     const summary = el('button', { className: 'nc-process-summary' });
     summary.type = 'button';
     const roleRow = first.wrap.querySelector(':scope > .nc-msg-role');
     first.wrap.insertBefore(summary, roleRow?.nextSibling ?? first.wrap.firstChild);
-    const label = summarizeToolActivity(events) || bi(`${reasoningCount} reasoning steps`, `${reasoningCount} 段思考`);
+    const label = this.toolProgress(events) || bi(`${reasoningCount} reasoning steps`, `${reasoningCount} 段思考`);
     el('span', { className: 'nc-process-dot', parent: summary });
-    el('span', { text: label, parent: summary });
+    summary.title = label;
+    el('span', { className: 'nc-process-label', text: label, parent: summary });
     el('span', { className: 'nc-process-chev', text: '▸', parent: summary });
 
     const setExpanded = (expanded: boolean) => {
@@ -2099,7 +2095,7 @@ export class GlossaView extends ItemView {
       }
     };
     summary.onclick = () => setExpanded(!summary.classList.contains('expanded'));
-    setExpanded(false);
+    setExpanded(wasExpanded);
   }
 
   /** `liveTurnId`: a turn that is still running stays expanded until it ends. */
@@ -2112,6 +2108,30 @@ export class GlossaView extends ItemView {
         this.compactProcessForTurn(m.turnId);
       }
     }
+  }
+
+  private renderEvidence(wrap: HTMLElement, m: ChatMessage) {
+    if (m.budgetPaused && !wrap.querySelector('.nc-continue-budget')) {
+      const button = el('button',{parent:wrap,type:'button',className:'nc-continue-budget',text:bi('Prepare to continue','继续到输入框')});
+      const id = this.session.id;
+      button.onclick = () => { void this.placeInComposer(id,bi('Review completed work and continue remaining steps without repeating writes.', '先核对已完成的工作，再继续剩余步骤，避免重复写入。')); };
+    }
+    if (!Array.isArray(m.evidence) || !m.evidence.length || wrap.querySelector('.nc-paper-evidence')) return;
+    const details = el('details',{parent:wrap,className:'nc-paper-evidence'});
+    el('summary',{parent:details,text:bi('Paper excerpts','论文原文摘录')+' · '+m.evidence.length});
+    m.evidence.forEach((item,index)=>{
+      const row = el('details',{parent:details});
+      const id = '[E'+(index+1)+']';
+      el('summary',{parent:row,text:id+' '+item.path+' · p. '+item.page});
+      const claims = m.content.split('\n').filter(line=>line.includes(id)).slice(0,3);
+      for (const claim of claims) el('p',{parent:row,text:bi('Cited in · ','引用位置 · ')+claim.slice(0,400)});
+      this.pdfJump(row,item);
+      el('blockquote',{parent:row,text:item.quote});
+    });
+    const missing = [...m.content.matchAll(/\[E(\d+)\]/g)].some(hit=>!m.evidence[Number(hit[1])-1]);
+    if (missing) el('small',{parent:wrap,text:bi('Some evidence IDs have no matching excerpt.','部分证据编号没有对应原文。')});
+    const footer = wrap.querySelector(':scope > .nc-msg-footer');
+    if (footer) wrap.insertBefore(details,footer);
   }
 
   private renderMessageActions(wrap: HTMLElement, m: ChatMessage) {
@@ -2237,6 +2257,7 @@ export class GlossaView extends ItemView {
     const kept = this.session.messages.slice(0, idx + 1);
     const forked: ChatSession = {
       id: uid(),
+      folderId: this.session.folderId,
       title: bi(`Fork of ${this.session.title || 'chat'}`, `${this.session.title || '对话'} 的分支`),
       createdAt: Date.now(), updatedAt: Date.now(),
       mode: this.session.mode,
@@ -2341,7 +2362,7 @@ export class GlossaView extends ItemView {
       // markdown renderer + MathJax typeset and just set textContent. For
       // pure-prose streaming (the common case during a long answer) this
       // turns each tick from ~10-30ms into <1ms.
-      const hasMarkdown = /[`$]|^\s*[#>\-*\d]|\[\[/m.test(tailText)
+      const hasMarkdown = /[`$*_]|^\s*[#>\-\d]|\[\[/m.test(tailText)
         || tailText.includes('\\(')
         || tailText.includes('\\[');
       if (!hasMarkdown) {
@@ -2411,9 +2432,19 @@ export class GlossaView extends ItemView {
     return !this.viewClosed && this.session === session;
   }
 
+  private appendRunText(run: ChatRun, delta: string) {
+    if (!delta) return;
+    if (run.lastChunkWasTool) this.flushAndStartNewAsstSegment(run);
+    run.lastChunkWasTool = false;
+    run.buf += delta;
+    if (run.activity.status !== 'idle' && delta.trim()) this.setRunActivity(run, '', 'idle');
+    if (run.asst) run.asst.content = run.buf;
+    if (run.ui) this.hub.screenFor(run.session)?.scheduleStreamingRender();
+  }
+
   /** Record what a running turn is doing; paint it when its segment is on screen. */
   private setRunActivity(run: ChatRun, label: string, status: RunActivityStatus, restart = false) {
-    if (restart) run.activity.startedAt = Date.now();
+    if (restart || (run.activity.status === 'idle' && status !== 'idle')) run.activity.startedAt = Date.now();
     run.activity.label = label;
     run.activity.status = status;
     if (run.ui) {
@@ -2541,6 +2572,7 @@ export class GlossaView extends ItemView {
     const host = run.ui?.wrap ?? this.messagesEl;
     const wrap = el('div', { className: 'nc-inline-approval', parent: host });
     pending.el = wrap;
+    this.compactProcessForTurn(run.turnId);
     const stale = () => pending.el !== wrap || run.approval !== pending || !wrap.isConnected;
     try {
       const ownerDocument = wrap.ownerDocument;
@@ -2840,6 +2872,17 @@ export class GlossaView extends ItemView {
     const providerSlot = el('div', { className: 'nc-runtime-choice nc-provider-choice', parent: runtime });
     this.apiProviderButton = el('button', { className: 'nc-api-provider-button', parent: providerSlot, type: 'button' });
     this.apiProviderButton.onclick = () => this.openApiProviderMenu();
+    this.apiProviderButton.addEventListener('contextmenu', event => {
+      const ep = this.activeEndpoint();
+      if (!ep || ep.kind !== 'custom-api' || this.streaming) return;
+      event.preventDefault();
+      this.popup.hide();
+      editProviderIcon(this.app, ep, async appearance => {
+        ep.iconAppearance = appearance;
+        await this.plugin.saveSettings();
+        this.updateRuntimeButton();
+      });
+    });
     this.cliProviderButton = el('button', { className: 'nc-cli-provider-button', parent: providerSlot, type: 'button' });
     this.cliProviderButton.onclick = () => this.openCliProviderMenu();
     this.runtimeModelSlot = el('div', { className: 'nc-runtime-choice nc-model-choice', parent: runtime });
@@ -2914,33 +2957,7 @@ export class GlossaView extends ItemView {
       });
       this.updateSubmitBtn();
     }, true);
-    this.inputEl.addEventListener('keydown', (e) => {
-      // Deletion belongs to the focused textarea. Letting it bubble can make
-      // the host act on a selected object in the previously active PDF view.
-      if (isComposerDeletionKey(e.key)) e.stopPropagation();
-      // IME composition guard: Chinese / Japanese / Korean input methods open
-      // a candidate-selection panel while the user types. Pressing Enter then
-      // COMMITS the IME selection — we must NOT treat that keydown as a
-      // "send" intent. `e.isComposing` is the modern flag; legacy WebKit
-      // doesn't set it but reports keyCode 229. Cover both.
-      if (e.isComposing || legacyKeyCode(e) === 229) return;
-      if (this.popup.onKey(e)) { e.preventDefault(); return; }
-      if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
-        e.preventDefault();
-        if (this.canSubmitComposer()) void this.submit();
-        return;
-      }
-      if (e.key === 'Enter' && !e.shiftKey) {
-        e.preventDefault();
-        if (this.canSubmitComposer()) void this.submit();
-        return;
-      }
-      if (e.key === 'ArrowUp' && this.caretAtTop()) {
-        if (this.recallHistory(-1)) e.preventDefault();
-      } else if (e.key === 'ArrowDown' && this.caretAtBottom()) {
-        if (this.recallHistory(+1)) e.preventDefault();
-      }
-    });
+    this.inputEl.addEventListener('keydown', e => this.onComposerKeyDown(e));
 
     /* Footer (Cursor-style):
        [+]  [permissions ▼]   (spacer)   [reasoning ▼]  [send] */
@@ -2961,6 +2978,9 @@ export class GlossaView extends ItemView {
     this.permPillEl = el('button', { className: 'nc-composer-pill nc-perm-pill', parent: footer, type: 'button' });
     this.updatePermPill();
     this.permPillEl.onclick = () => this.openPermissionMenu();
+    this.permPillEl.onkeydown = event => {
+      if (event.key === 'ArrowDown' && !this.popup.isOpen()) { event.preventDefault(); this.openPermissionMenu(); }
+    };
 
     // (spacer)
     el('span', { className: 'nc-input-footer-spacer', parent: footer });
@@ -2991,39 +3011,8 @@ export class GlossaView extends ItemView {
 
   /* ---------- Composer pills (permissions + reasoning) ---------- */
 
-  private permLabel(): string {
-    const lvl = this.plugin.settings.permissionLevel;
-    if (lvl === 'read-only')       return bi('Read only', '只读');
-    if (lvl === 'workspace-write') return bi('Workspace write', '可写 vault');
-    return bi('Full access', '完全权限');
-  }
   private updatePermPill() {
-    if (!this.permPillEl) return;
-    clear(this.permPillEl);
-    const lvl = this.plugin.settings.permissionLevel;
-    // Lucide `shield` family — keyed to the permission level. Drawn at
-    // viewBox 24×24, stroke 2 (Lucide native) so they render at canonical
-    // weight when the pill renders the SVG at 14px.
-    let path: string;
-    if (lvl === 'read-only') {
-      // shield-check
-      path = `<path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"/><path d="m9 12 2 2 4-4"/>`;
-    } else if (lvl === 'workspace-write') {
-      // shield-half
-      path = `<path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"/><path d="M12 22V2"/>`;
-    } else {
-      // shield-alert (full access — flag with a !)
-      path = `<path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"/><path d="M12 8v4"/><path d="M12 16h.01"/>`;
-    }
-    const ic = el('span', { className: 'nc-pill-glyph', parent: this.permPillEl });
-    setTrustedSvg(ic, `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${path}</svg>`);
-    el('span', { className: 'nc-pill-text', text: this.permLabel(), parent: this.permPillEl });
-    el('span', { className: 'nc-pill-caret', text: '▾', parent: this.permPillEl });
-    this.permPillEl.title = bi('Click to switch permission level', '点击切换权限级别');
-    this.permPillEl.setAttribute('aria-label', this.permPillEl.title + `: ${this.permLabel()}`);
-    this.permPillEl.classList.toggle('perm-read',  lvl === 'read-only');
-    this.permPillEl.classList.toggle('perm-write', lvl === 'workspace-write');
-    this.permPillEl.classList.toggle('perm-full',  lvl === 'full');
+    if (this.permPillEl) paintPermissionTrigger(this.permPillEl, this.plugin.settings.permissionLevel);
   }
   /** Show or hide the shared popup against `anchor`. If the popup is already
    *  open against the SAME anchor, second click hides it (toggle). If open
@@ -3038,22 +3027,13 @@ export class GlossaView extends ItemView {
   }
 
   private openPermissionMenu() {
-    const cur = this.plugin.settings.permissionLevel;
-    const opts: { v: 'read-only' | 'workspace-write' | 'full'; label: string }[] = [
-      { v: 'read-only',       label: bi('Read only',       '只读') },
-      { v: 'workspace-write', label: bi('Workspace write', '可写 vault') },
-      { v: 'full',            label: bi('Full access',     '完全权限') },
-    ];
-    const items: PopupItem[] = opts.map(o => ({
-      label: o.label,
-      checked: cur === o.v,
-      onSelect: async () => {
-        this.plugin.settings.permissionLevel = o.v;
-        await this.plugin.saveSettings();
-        this.updatePermPill();
-      },
-    }));
-    this.togglePopup(this.permPillEl, items);
+    const settings = this.plugin.settings;
+    this.closeHistoryPopover();
+    showPermissionMenu(this.popup, this.permPillEl, settings.permissionLevel, async value => {
+      settings.permissionLevel = value;
+      this.updatePermPill();
+      await this.plugin.saveSettings();
+    }, this.activeEndpoint(), settings.runMode === 'plan');
   }
 
   /** Custom effort text; an invalid stored value is shown as absent rather than throwing in the UI. */
@@ -3069,12 +3049,12 @@ export class GlossaView extends ItemView {
     const custom = this.customEffort(ep);
     const entry = selectedReasoningEntry(profile, ep?.reasoningEffort);
     const ic = el('span', { className: 'nc-pill-glyph', parent: this.reasoningPillEl });
-    // Lucide `sparkles` — same icon ChatGPT and Cursor use for reasoning /
-    // thinking. Universally readable, brand-neutral.
-    setTrustedSvg(ic, `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9.937 15.5A2 2 0 0 0 8.5 14.063l-6.135-1.582a.5.5 0 0 1 0-.962L8.5 9.936A2 2 0 0 0 9.937 8.5l1.582-6.135a.5.5 0 0 1 .963 0L14.063 8.5A2 2 0 0 0 15.5 9.937l6.135 1.582a.5.5 0 0 1 0 .962L15.5 14.063a2 2 0 0 0-1.437 1.437l-1.582 6.135a.5.5 0 0 1-.963 0z"/><path d="M20 3v4"/><path d="M22 5h-4"/><path d="M4 17v2"/><path d="M5 18H3"/></svg>`);
-    // Subtle subscript so users see the current level at a glance.
+    setTrustedSvg(ic, ICON.brain);
     const unavailable = !!profile && !profile.entries.length && !custom;
-    el('span', { className: 'nc-pill-sub', text: custom ?? (unavailable ? '—' : entry?.short ?? '·'), parent: this.reasoningPillEl });
+    let displayed = entry?.short ?? '—';
+    if (entry?.kind === 'omit') displayed = bi('Auto', '自动');
+    if (entry?.kind === 'level') displayed = entry.value.charAt(0).toUpperCase() + entry.value.slice(1);
+    el('span', { className: 'nc-pill-sub', text: custom ?? displayed, parent: this.reasoningPillEl });
     el('span', { className: 'nc-pill-caret', text: '▾', parent: this.reasoningPillEl });
     const label = custom ?? (unavailable ? profile?.note ?? '' : entry?.label ?? '');
     this.reasoningPillEl.title = unavailable ? label : bi(`Reasoning effort: ${label}`, `思考强度：${label}`);
@@ -3084,45 +3064,36 @@ export class GlossaView extends ItemView {
     this.reasoningPillEl.disabled = !ep || this.streaming || unavailable;
   }
 
-  private reasoningMenuItems(ep: Endpoint, profile: ReasoningProfile): PopupItem[] {
-    const custom = this.customEffort(ep);
-    const current = custom ? null : selectedReasoningEntry(profile, ep.reasoningEffort);
-    const items: PopupItem[] = profile.entries.map(entry => ({
-      label: entry.label,
-      checked: entry === current,
-      onSelect: async () => {
-        if (this.streaming || this.activeEndpoint() !== ep) return;
-        ep.reasoningEffort = entry.value;
-        delete ep.customReasoningEffort;
-        await this.plugin.saveSettings();
-        this.updateReasoningPill();
-      },
-    }));
-    if (profile.needsModel) {
-      // Efforts belong to a model; the popup closes after this, so open the model menu next.
-      items.push({ label: bi('Choose a model to set its effort…', '选择模型后可调整强度…'), onSelect: () => {
-        window.setTimeout(() => { if (!this.viewClosed && this.activeEndpoint() === ep) this.openCliModelMenu(ep); }, 0);
-      } });
-    }
-    if (profile.allowCustom || custom) {
-      items.push({ label: bi('Custom effort…', '自定义 effort…'), hint: custom, checked: !!custom, onSelect: () => {
-        openEffortModal(this.app, ep, async value => {
-          if (this.streaming || this.activeEndpoint() !== ep) return;
-          ep.customReasoningEffort = value;
-          if (!value) ep.reasoningEffort = 'off';
-          await this.plugin.saveSettings();
-          this.updateReasoningPill();
-        });
-      } });
-    }
-    return items;
-  }
-
-  private async openReasoningMenu() {
+  private openReasoningMenu() {
     const ep = this.activeEndpoint();
     const profile = reasoningProfile(ep);
     if (!ep || !profile || this.streaming) return;
-    this.togglePopup(this.reasoningPillEl, this.reasoningMenuItems(ep, profile));
+    const model = ep.model;
+    const available = () => !this.viewClosed && !this.streaming && this.activeEndpoint() === ep && ep.model === model;
+    const custom = this.customEffort(ep);
+    this.togglePopup(this.reasoningPillEl, [], { panel: {
+      label: bi('Reasoning effort', '推理强度'),
+      render: parent => renderEffortSlider(parent, profile, selectedReasoningEntry(profile, ep.reasoningEffort), custom,
+        entry => {
+          if (!available()) { this.popup.hide(); return; }
+          ep.reasoningEffort = entry.value;
+          delete ep.customReasoningEffort;
+          void this.plugin.saveSettings();
+          this.updateReasoningPill();
+        },
+        () => {
+          this.popup.hide();
+          if (!available()) return;
+          openEffortModal(this.app, ep, async value => {
+            if (!available()) return;
+            ep.customReasoningEffort = value;
+            if (!value) ep.reasoningEffort = 'off';
+            await this.plugin.saveSettings();
+            this.updateReasoningPill();
+          });
+        },
+        () => { this.popup.hide(); if (available()) this.openCliModelMenu(ep); }),
+    } });
   }
 
   /** Public — refreshes the composer pills after settings change. */
@@ -3245,7 +3216,7 @@ export class GlossaView extends ItemView {
     clear(this.modelBtn);
     const active = this.activeEndpoint();
     if (!active) {
-      el('span', { className: 'nc-model-label', text: bi('No endpoint', '未配置 endpoint'), parent: this.modelBtn });
+      el('span', { className: 'nc-model-label', text: bi('Set up models', '配置模型'), parent: this.modelBtn });
       const a = el('span', { className: 'nc-arrow', parent: this.modelBtn });
       setTrustedSvg(a, ICON.arrowDown);
       this.modelBtn.title = bi('No endpoint — open settings', '未配置 endpoint — 打开设置');
@@ -3264,63 +3235,17 @@ export class GlossaView extends ItemView {
     if (this.streaming) return;
     const active = this.activeEndpoint();
     if (active && active.kind !== 'custom-api') { this.openCliModelMenu(active); return; }
-    const eps = active ? [active] : [];
-    const items = modelPickerItems(eps, active?.id ?? '', active?.model ?? '', async (endpoint, model) => {
+    if (!active || !endpointModels(active).length) {
+      this.togglePopup(this.modelBtn, [this.modelSetupHint()]);
+      return;
+    }
+    const items = modelPickerItems([active], active.id, active.model ?? '', async (endpoint, model) => {
       if (this.streaming || this.activeEndpoint() !== endpoint) return;
       endpoint.model = model;
       await this.plugin.saveSettings();
+      this.updateModelBtn();
+      this.updateReasoningPill();
     });
-
-    if (!active && eps.length === 0) {
-      items.push({
-        label: bi('No endpoints — open Settings', '未配置 endpoint — 打开设置'),
-        onSelect: () => hostSettings(this.app).open(),
-      });
-      this.togglePopup(this.modelBtn, items);
-      return;
-    }
-
-    // Model choices and detection belong to the selected API provider.
-    if (active) {
-      if (active.kind === 'custom-api') {
-        items.push({
-          label: bi('↻ Detect models', '↻ 检测可用模型'),
-          section: bi('Manage', '管理'),
-          alwaysVisible: true,
-          onSelect: async () => {
-            try {
-              quickNotice(bi('Detecting models…', '检测中…'));
-              const epDec = await this.plugin.getDecryptedEndpoint(active);
-              if (!epDec) {
-                quickNotice(bi('Unlock or re-enter this endpoint API key first.', '请先解锁或重新输入该 endpoint 的 API key。'));
-                return;
-              }
-              const list = normalizeModelList(await new CustomApiProvider(epDec).listModels());
-              if (list.length) {
-                active.availableModels = list;
-                await this.plugin.saveSettings();
-                quickNotice(bi(`Found ${list.length} models.`, `共发现 ${list.length} 个模型。`));
-              } else {
-                quickNotice(bi('No models returned by this endpoint.', '该 endpoint 未返回模型列表。'));
-              }
-            } catch (err: unknown) {
-              quickNotice(bi(`Detect failed: ${errorMessage(err)}`, `检测失败：${errorMessage(err)}`), 6000);
-            }
-          },
-        });
-      }
-    }
-
-    items.push({
-      label: bi('Manage endpoints…', '管理 endpoint…'),
-      section: bi('More', '更多'),
-      alwaysVisible: true,
-      onSelect: () => {
-        hostSettings(this.app).open();
-        hostSettings(this.app).openTabById(this.plugin.manifest.id);
-      },
-    });
-
     this.togglePopup(this.modelBtn, items, modelPickerOptions());
   }
 
@@ -3448,24 +3373,42 @@ export class GlossaView extends ItemView {
     this.inputEl.focus();
   }
 
-  /** True iff the textarea caret is at offset 0 (or whole content is empty).
-   *  ↑-key history nav only kicks in here so it doesn't fight in-text cursor moves. */
-  private caretAtTop(): boolean {
-    const v = this.inputEl.value;
-    if (!v) return true;
-    const s = this.inputEl.selectionStart ?? 0;
-    return s === 0;
-  }
-  private caretAtBottom(): boolean {
-    const v = this.inputEl.value;
-    if (!v) return true;
-    const s = this.inputEl.selectionEnd ?? 0;
-    return s === v.length;
+  private onComposerKeyDown(e: KeyboardEvent) {
+    // Deletion belongs to the focused textarea. Letting it bubble can make
+    // the host act on a selected object in the previously active PDF view.
+    if (isComposerDeletionKey(e.key)) e.stopPropagation();
+    // IME composition guard: Chinese / Japanese / Korean input methods open
+    // a candidate-selection panel while the user types. Pressing Enter then
+    // COMMITS the IME selection — we must NOT treat that keydown as a
+    // "send" intent. `e.isComposing` is the modern flag; legacy WebKit
+    // doesn't set it but reports keyCode 229. Cover both.
+    if (e.isComposing || legacyKeyCode(e) === 229) return;
+    if (this.popup.onKey(e)) { e.preventDefault(); return; }
+    if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
+      e.preventDefault();
+      if (this.canSubmitComposer()) void this.submit();
+      return;
+    }
+    if (e.key === 'Enter' && !e.shiftKey) {
+      e.preventDefault();
+      if (this.canSubmitComposer()) void this.submit();
+      return;
+    }
+    if (!e.shiftKey && !e.metaKey && !e.ctrlKey && !e.altKey && (e.key === 'ArrowUp' || e.key === 'ArrowDown')) {
+      if (this.recallHistory(e.key === 'ArrowUp' ? -1 : 1)) e.preventDefault();
+    }
   }
 
   /** Recall a previous user message into the input box. dir=-1 = older, +1 = newer.
    *  Returns true if we consumed the key (i.e., handled history) — caller preventDefaults. */
   private recallHistory(dir: -1 | 1): boolean {
+    const { selectionStart, selectionEnd, value } = this.inputEl;
+    if (selectionStart !== selectionEnd) return false;
+    const atEnd = selectionEnd === value.length;
+    // Recalled prompts park the caret at the end for editing. Another ↑ there
+    // should fetch the older prompt immediately, even when the text wraps.
+    if (dir < 0 && selectionStart !== 0 && !(this.historyCursor >= 0 && atEnd)) return false;
+    if (dir > 0 && !atEnd) return false;
     const userMsgs = this.session.messages.filter(m => m.role === 'user');
     if (userMsgs.length === 0) return false;
     // Entering history mode for the first time → snapshot the current draft so ↓ can restore.
@@ -3706,13 +3649,11 @@ export class GlossaView extends ItemView {
   /** Run a one-shot summarisation request, replace the older messages in this session
    *  with the resulting summary, and rerender. Called both pre-submit (auto trigger)
    *  and from the `/compact` slash command (manual trigger). */
-  private async runAutoCompact(session: ChatSession, ep: Endpoint, reason: 'auto' | 'manual' | 'idle', signal?: AbortSignal, cachePrefix?: ChatRequest, eligible?: () => boolean) {
+  private async runAutoCompact(session: ChatSession, ep: Endpoint, reason: 'auto' | 'manual' | 'idle', signal?: AbortSignal, cachePrefix?: ChatRequest, eligible?: () => boolean, keepRecent = 2) {
     if (reason !== 'idle') this.hub.idleCompactor.cancel(session.id);
     if (session.messages.length < 4) { if (reason === 'manual') quickNotice(bi('Not enough history to compact.', '对话太短，无需压缩。')); return; }
     const vaultRoot = this.app.vault.adapter instanceof FileSystemAdapter ? this.app.vault.adapter.getBasePath() : undefined;
     const provider = buildProvider(ep, this.plugin.settings.globalProxy, vaultRoot);
-    const keepRecent = 2;
-
     // Insert a transient loading card at the END of the messages list
     let loading: HTMLElement | null = null;
     const shown = this.hub.screenFor(session);
@@ -3810,6 +3751,28 @@ export class GlossaView extends ItemView {
     if (this.runs.has(target.id)) return false;
     // Composer sends read the draft, attachments and selection on screen.
     // Queued and task turns carry their own text and no attachments.
+    const stat = (path:string) => {
+      const file = this.app.vault.getAbstractFileByPath(path);
+      return file instanceof TFile ? file.stat.mtime + '/' + file.stat.size : file ? 'folder' : '';
+    };
+    const savedProject = target.folderId ? this.plugin.store.listFolders().find(f => f.id === target.folderId)?.project : undefined;
+    const project = savedProject && savedProject.enabled !== false ? savedProject : undefined;
+    let scopes = this.plugin.settings.agentWorkspaceFolders;
+    if (project) {
+      try {
+        scopes = projectScope(project, scopes);
+        if (!project.enabled || !(this.app.vault.getAbstractFileByPath(project.root) instanceof TFolder)) throw new Error(bi('Check the project folder.', '请检查项目目录。'));
+      } catch (error) { new Notice(errorMessage(error)); return false; }
+    }
+    let recovery = '';
+    if (target.pendingWrites?.length) {
+      if (target !== this.session || queuedText !== undefined) return false;
+      const { confirmModal } = await import('./confirm_modal');
+      recovery = await inspectWrites(this.app,target.pendingWrites,stat,scopes);
+      if (!await confirmModal(this.app,{title:bi('Review interrupted writes','核对中断的写入'),
+        body:bi('Check the files before continuing. Metadata cannot confirm success.','继续前请核对文件内容。文件信息不能证明操作成功。')+'\n\n'+recovery,
+        confirmText:bi('Reviewed · continue','已核对，继续')}) || this.session !== target) return false;
+    }
     const fromComposer = queuedText === undefined;
     const composerToken = this.sessionToken;
     if (fromComposer) {
@@ -3834,6 +3797,11 @@ export class GlossaView extends ItemView {
         this.currentSelection = null;
         this.renderSelectionPreview();
       }
+    }
+    const outside = (path?: string) => project && path && !path.startsWith(project.root + '/');
+    const unrelated = outside(this.app.workspace.getActiveFile()?.path);
+    if (fromComposer && outside(this.currentSelection?.file?.path)) {
+      new Notice(bi('Detach the outside selection or open a project note first.', '请先移除项目外选区或打开项目笔记。')); return false;
     }
     const selection = fromComposer ? this.currentSelection : null;
 
@@ -3869,6 +3837,7 @@ export class GlossaView extends ItemView {
     // 2) Then resolve any legacy {{...}} markers
     // Both happen at submit time so the textarea itself never grew.
     const slashExpansion = !fromComposer ? { text: raw, expanded: false, embeddedSelection: false, embeddedCurrentFile: false } : await this.expandSlashTrigger(raw);
+    if (fromComposer && !composerStillShown()) { restoreInput(); return false; }
     const markerExpansion = !fromComposer ? slashExpansion : await this.resolveSlashMarkers(slashExpansion.text);
     const text = markerExpansion.text || (hasExplicitImage ? 'Analyze the attached image(s).' : '');
     const ep = this.isShowing(target) ? this.activeEndpoint() : this.endpointFor(target);
@@ -3889,7 +3858,7 @@ export class GlossaView extends ItemView {
     let preSubmitCompacted = false;
     const effectiveWindow = this.effectiveContextWindow(epReady.model);
     if (this.plugin.settings.autoCompactEnabled) {
-      const budget = effectiveWindow.maxCtx;
+      const budget = effectiveWindow;
       const threshold = budget * (this.plugin.settings.autoCompactThresholdPct / 100);
       const pressure = pruneUnderPressure(this.buildModelHistory(target, epReady, '', undefined), threshold);
       if (pressure.ids.length) this.recordPruning(target, pressure.ids);
@@ -3902,7 +3871,7 @@ export class GlossaView extends ItemView {
     if (unavailable()) { restoreInput(); return false; }
 
     const selectionContextBlock = selection
-      ? `### Selection (from ${selection.source}${selection.file ? `, ${selection.file.path}` : ''}):\n\n${selection.text}`
+      ? `### Selection (from ${selection.source}${selection.file ? `, ${selection.file.path}` : ''}):\n\n${selection.pdfAnchor ? pdfPageCitation(selection.pdfAnchor.path, selection.pdfAnchor.page, selection.pdfAnchor.selection) + '\n' : ''}${selection.text}`
       : '';
     const recentUserTexts = target.messages
       .filter(message => message.role === 'user')
@@ -3922,17 +3891,17 @@ export class GlossaView extends ItemView {
     // Refresh the open source at send time. This picks up current Markdown
     // edits and lazily resolves non-Markdown files using the requested task
     // (for example front + ending pages for /summarize).
-    if (composerStillShown()) await this.hydrateCurrentContextForPrompt(raw, embeddedSelection || embeddedCurrentFile);
+    if (composerStillShown() && !unrelated) await this.hydrateCurrentContextForPrompt(raw, embeddedSelection || embeddedCurrentFile);
     if (unavailable()) { restoreInput(); return false; }
     // Only what was attached when Send was pressed (with the current file refreshed).
     const turnContextItems = fromComposer
-      ? this.ctx.list().filter(item => sentItemIds.has(item.id) || (item.isCurrent && composerStillShown()))
+      ? this.ctx.list().filter(item => item.isCurrent ? composerStillShown() && !unrelated && !outside(item.detail) : sentItemIds.has(item.id))
       : [];
     const hasExplicitAttachments = turnContextItems.some(it => !it.isCurrent);
 
     // Save only lightweight metadata refs — never the resolved file/image contents.
     const ctxSnap: ContextItemRef[] = turnContextItems.map(it => ({
-      kind: it.kind, label: it.label, detail: it.detail, tokens: it.tokens, pinned: it.pinned, isCurrent: it.isCurrent,
+      kind: it.kind, label: it.label, detail: it.detail, tokens: it.tokens, pinned: it.pinned, isCurrent: it.isCurrent, pdfAnchor: it.pdfAnchor,
     }));
     // `displayContent` always keeps the user-authored form. `content` becomes
     // the exact model-facing prompt snapshot after context assembly below.
@@ -3947,9 +3916,10 @@ export class GlossaView extends ItemView {
       selectionEcho: selection ? {
         text: selection.text,
         source: selection.source,
-        file: selection.file?.path,
+        file: selection.file?.path, pdfAnchor: selection.pdfAnchor,
       } : undefined,
     };
+    if (recovery) target.pendingWrites = [];
     target.messages.push(userMsg);
     // Title the chat as it starts, so a chat running in the background is
     // recognisable in the history. Auto-title only while the title is still a
@@ -4028,9 +3998,9 @@ export class GlossaView extends ItemView {
     // model window in the footer but still budgeted attachments against the
     // settings cap, which let a 128k model receive a 1M-sized prompt.
     const historyBudgetTokens = estimateSessionTokens(target);
-    const responseReserve = Math.min(16_000, Math.max(4_000, Math.floor(effectiveWindow.maxCtx * 0.06)));
-    const softCap = Math.max(1, Math.floor(effectiveWindow.maxCtx * 0.92) - historyBudgetTokens - responseReserve);
-    const hardCap = Math.max(1, Math.floor(effectiveWindow.maxCtx * 0.98) - historyBudgetTokens - responseReserve);
+    const responseReserve = Math.min(16_000, Math.max(4_000, Math.floor(effectiveWindow * 0.06)));
+    const softCap = Math.max(1, Math.floor(effectiveWindow * 0.92) - historyBudgetTokens - responseReserve);
+    const hardCap = Math.max(1, Math.floor(effectiveWindow * 0.98) - historyBudgetTokens - responseReserve);
     // Slash templates for Markdown may already contain the selection/current
     // file verbatim. Suppress only that duplicate copy; otherwise the open
     // file is always present and its policy role decides how it is used.
@@ -4047,7 +4017,9 @@ export class GlossaView extends ItemView {
       // this loudly because it changes what the model sees vs what the user sees pinned.
       new Notice(bi(`⚠ HARD context cap exceeded: had to drop ${forcedDrops.length} pinned/current item(s): ${forcedDrops.map(d => d.label).join(', ')}. Compress or remove items to keep them.`, `⚠ 超出上下文上限：不得不移除 ${forcedDrops.length} 个已固定或当前的附件：${forcedDrops.map(d => d.label).join('、')}。请压缩或删减附件后再保留它们。`), 10000);
     }
-    const sysPrompt = await this.buildSystemPrompt();
+    const evidence: Evidence[] = [];
+    const budget = new RunBudget(this.plugin.settings.agentMaxSteps);
+    const sysPrompt = await this.buildSystemPrompt(project, scopes) + (recovery ? '\nInterrupted writes. Inspect actual contents before repeating any mutation.\n'+recovery : '');
     if (signal.aborted) { this.dropEmptySegment(run); return false; }
     // Slash commands are self-contained task instructions, so they do not need
     // a prior-turn continuity hint. Their attached/open source context still
@@ -4094,8 +4066,7 @@ export class GlossaView extends ItemView {
       history: estimateTokens(history.map(message => `${message.role}:${message.content}`).join('\n')) + estimateTokens(text),
       attachments: attachmentTextTokens + explicitTurnImages.reduce((sum, image) => sum + Math.ceil(image.dataUri.length / 1365), 0),
     });
-    const shownWithBudget = screen();
-    if (shownWithBudget) { shownWithBudget.updateTokenBadge(); shownWithBudget.renderCostBar(); }
+    screen()?.updateTokenBadge();
 
     // Custom API → we control the tool-use protocol → enable our tool dispatch.
     // CLI providers → either single-shot (no tools) or fullAgent (their own tool dispatch).
@@ -4131,7 +4102,10 @@ export class GlossaView extends ItemView {
       autoApproveTools: this.plugin.settings.agentAlwaysApproveTools,
       neverApproveTools: this.plugin.settings.agentNeverApproveTools,
       permissionRules: this.plugin.settings.permissionRules,
-      workspaceFolders: this.plugin.settings.agentWorkspaceFolders,
+      workspaceFolders: scopes,
+      budget,
+      beforeWrite: async (ev,paths,digest) => reserveWrite(target,ev.name,paths,stat,()=>this.plugin.store.saveWriteIntent(target),
+        await expectedWrite(this.app,ev,paths,digest)),
       onPermissionRulePersist: async (rule) => {
         this.plugin.settings.permissionRules = [
           // Drop any superseded duplicate (same tool + scope + value + session scope)
@@ -4163,7 +4137,7 @@ export class GlossaView extends ItemView {
       turnId: turnIdForThisRun,
       mcp: this.plugin.mcp,
       approver: (tool, args, approvalSignal) => this.askInlineApproval(run, tool, args, approvalSignal),
-      contextBudget: this.plugin.settings.autoCompactEnabled ? Math.max(1, effectiveWindow.maxCtx * (this.plugin.settings.autoCompactThresholdPct / 100) - estimateTokens(sysPrompt) - responseReserve) : undefined,
+      contextBudget: this.plugin.settings.autoCompactEnabled ? Math.max(1, effectiveWindow * (this.plugin.settings.autoCompactThresholdPct / 100) - estimateTokens(sysPrompt) - responseReserve) : undefined,
       initialPrunedIds: target.prunedToolCallIds,
       onPruned: ids => this.recordPruning(target, ids),
       takeSteering: async () => {
@@ -4171,9 +4145,14 @@ export class GlossaView extends ItemView {
         const items = takeSteering(target);
         for (const item of items) {
           const msg: ChatMessage = { id: item.id, role: 'user', content: item.text, timestamp: Date.now() };
-          target.messages.push(msg);
+          const placeholder = run.asst && !run.asst.content && !run.asst.toolEvents?.length && target.messages[target.messages.length - 1] === run.asst;
+          if (placeholder) target.messages.splice(-1, 0, msg);
+          else target.messages.push(msg);
           const view = screen();
-          if (view?.renderedLatest) view.renderMessage(msg);
+          if (view?.renderedLatest) {
+            const ui = view.renderMessage(msg);
+            if (placeholder && run.ui && ui) run.ui.wrap.before(ui.wrap);
+          }
         }
         if (items.length) {
           screen()?.renderSessionControls();
@@ -4181,10 +4160,10 @@ export class GlossaView extends ItemView {
         }
         return items.map(item => item.text);
       },
-      runtimeTools: target.goal?.phase === 'active' && this.goalArmedIds.has(target.id) ? [goalStatusTool(target.goal, async () => {
+      runtimeTools: [...researchTools(scopes,evidence), ...(target.goal?.phase === 'active' && this.goalArmedIds.has(target.id) ? [goalStatusTool(target.goal, async () => {
         screen()?.renderSessionControls();
         await this.flushPersistNow(target);
-      })] : [],
+      })] : [])],
 
       // Reactive compaction: when the server says the prompt is too long, summarise
       // the session and return a fresh message array for the loop to retry with.
@@ -4196,39 +4175,18 @@ export class GlossaView extends ItemView {
           quickNotice(bi('Pre-submit compaction already happened — refusing second pass to avoid burning a duplicate LLM call. Increase context window or open a fresh chat.', '发送前已经压缩过一次，为避免重复调用模型不再压缩。请调大上下文窗口，或新开一个对话。'), 6000);
           return null;
         }
-        // Drop the empty assistant bubble that the failed turn created
-        const failed = run.asst;
-        if (failed) {
-          target.messages = target.messages.filter(m => m.id !== failed.id);
-          run.ui?.wrap.remove();
-          run.ui = null;
-        }
-        quickNotice(bi('Context window exceeded — compacting and retrying…', '超出上下文窗口，正在压缩后重试…'), 3000);
-        await this.runAutoCompact(target, runEp, 'auto', signal);
-        if (signal.aborted) return null;
+        const start = target.messages.indexOf(userMsg);
+        if (start < 2) return null;
+        const before = target.messages;
+        await this.runAutoCompact(target, runEp, 'auto', signal, undefined, undefined, before.length - start);
+        if (signal.aborted || before === target.messages) return null;
         recordDiagnostic(target, { at: Date.now(), kind: 'compact' });
-        preSubmitCompacted = true;     // suppress further reactive compactions this turn
-        // Reinstate the assistant bubble at the tail (loop will continue streaming into it)
-        if (failed) {
-          target.messages.push(failed);
-          const view = screen();
-          if (view?.renderedLatest) {
-            run.ui = view.renderMessage(failed, { live: true });
-            run.ui.wrap.classList.add('streaming');
-          }
-          this.setRunActivity(run, bi('Compacted, retrying...', '已压缩，正在重试…'), 'thinking', true);
-        }
-        // Rebuild the message array for the loop from the compacted session, excluding
-        // the assistant placeholder + the user turn itself (the loop appends both).
-        return this.buildModelHistory(target, runEp, '', run.asst?.id);
+        preSubmitCompacted = true;
+        const prefix = { ...target, messages: target.messages.slice(0, target.messages.indexOf(userMsg)) };
+        return this.buildModelHistory(prefix, runEp, '', undefined);
       },
       onText: (delta) => {
-        if (signal.aborted || !isRunOpen(run.journal.state)) return;
-        if (run.lastChunkWasTool) this.flushAndStartNewAsstSegment(run);
-        run.lastChunkWasTool = false;
-        run.buf += delta;
-        if (run.asst) run.asst.content = run.buf;
-        if (run.ui) screen()?.scheduleStreamingRender();
+        if (!signal.aborted && isRunOpen(run.journal.state)) this.appendRunText(run, delta);
       },
       onReasoning: (delta) => {
         if (signal.aborted || !isRunOpen(run.journal.state)) return;
@@ -4267,7 +4225,7 @@ export class GlossaView extends ItemView {
         } else {
           this.setRunActivity(run, ev.status === 'success' ? bi('Processing result...', '正在处理结果…') : bi('Handling tool result...', '正在处理工具结果…'), 'thinking');
         }
-        if (ev.name === 'todo_write' && Array.isArray(ev.args?.items)) {
+        if (ev.status === 'success' && ev.name === 'todo_write' && Array.isArray(ev.args?.items)) {
           this.updatePlanBoard(target, ev.args.items);
         }
         run.lastChunkWasTool = true;
@@ -4319,6 +4277,8 @@ export class GlossaView extends ItemView {
     const lastSegment = run.asst;
     if (lastSegment) {
       lastSegment.content = run.buf;
+      if (budget.exhausted) lastSegment.budgetPaused = true;
+      if (evidence.length) lastSegment.evidence = evidence;
       const view = screen();
       const ui = view ? run.ui : null;
       if (view && ui) {
@@ -4326,6 +4286,7 @@ export class GlossaView extends ItemView {
         this.setTurnActivity(ui, '', 'idle');
         this.finalizeReasoningLabel(ui, lastSegment);
         await view.finalizeAsstRender(ui, lastSegment);
+        view.renderEvidence(ui.wrap,lastSegment);
       }
     }
     // Belt-and-suspenders: any tool card left in 'running' / 'pending' state
@@ -4403,7 +4364,6 @@ export class GlossaView extends ItemView {
       const view = screen();
       if (view) {
         view.syncRunChrome();
-        view.renderCostBar();
         await view.refreshEditSummaries();
       }
     }
@@ -4493,11 +4453,9 @@ export class GlossaView extends ItemView {
     this.rootEl?.classList.toggle('is-cli-runtime', !!cli);
     clear(this.runtimeButton);
     setTrustedSvg(el('span', { className: 'nc-runtime-glyph', parent: this.runtimeButton }), cli ? CLI_TERMINAL_ICON : ICON.globe);
-    el('span', { text: cli ? 'CLI' : 'API', parent: this.runtimeButton });
-    el('span', { className: 'nc-pill-caret', text: '▾', parent: this.runtimeButton });
     this.runtimeButton.disabled = this.streaming;
-    this.runtimeButton.title = bi('Switch between API and local CLI', '切换 API / 本机 CLI');
-    this.runtimeButton.setAttribute('aria-label', bi('Switch runtime', '切换运行方式'));
+    this.runtimeButton.title = (cli ? 'CLI' : 'API') + ' · ' + bi('Switch runtime', '切换运行方式');
+    this.runtimeButton.setAttribute('aria-label', this.runtimeButton.title);
     this.runtimeButton.setAttribute('aria-haspopup', 'listbox');
     if (this.modelBtn) {
       this.modelBtn.disabled = this.streaming;
@@ -4508,10 +4466,12 @@ export class GlossaView extends ItemView {
       this.apiProviderButton.disabled = this.streaming;
       clear(this.apiProviderButton);
       const label = ep?.kind === 'custom-api' ? ep.label : bi('Provider', '模型商');
-      el('span', { className: 'nc-provider-label', text: label, parent: this.apiProviderButton });
-      el('span', { className: 'nc-pill-caret', text: '▾', parent: this.apiProviderButton });
+      const mark = el('span', { className: 'nc-runtime-glyph', parent: this.apiProviderButton });
+      if (ep?.kind === 'custom-api') paintProviderIcon(mark, providerIcon(ep));
+      else setTrustedSvg(mark, ICON.globe);
       this.apiProviderButton.title = bi(`API provider: ${label}`, `API 模型商：${label}`);
       this.apiProviderButton.setAttribute('aria-label', this.apiProviderButton.title);
+      if (ep?.kind === 'custom-api') this.apiProviderButton.title += bi(' · Right-click to edit icon', ' · 右键更换图标');
       this.apiProviderButton.setAttribute('aria-haspopup', 'listbox');
     }
     if (!this.cliProviderButton) return;
@@ -4519,26 +4479,31 @@ export class GlossaView extends ItemView {
     this.cliProviderButton.disabled = this.streaming;
     clear(this.cliProviderButton);
     if (cli && ep.kind !== 'custom-api') {
-      const label = CLI_PROVIDER_LABELS[ep.kind];
+      const label = CLI_APPS[ep.kind].label;
       setTrustedSvg(el('span', { className: 'nc-cli-brand', parent: this.cliProviderButton }), CLI_BRAND_ICONS[ep.kind]);
-      el('span', { className: 'nc-provider-label', text: label, parent: this.cliProviderButton });
-      el('span', { className: 'nc-pill-caret', text: '▾', parent: this.cliProviderButton });
       this.cliProviderButton.setAttribute('aria-label', bi(`CLI provider: ${label}`, `CLI 提供方：${label}`));
       this.cliProviderButton.setAttribute('aria-haspopup', 'listbox');
       this.cliProviderButton.title = bi(`CLI provider: ${label}`, `CLI 提供方：${label}`);
     }
-    if (this.cliCatalogStatus) {
-      this.cliCatalogStatus.textContent = cli && this.cliCatalogRequests.has(ep.id) ? bi('Reading models…', '正在读取模型…') : cli && this.cliCatalogErrors.has(ep.id) ? bi('Models unavailable', '模型未就绪') : '';
-      this.cliCatalogStatus.title = cli ? this.cliCatalogErrors.get(ep.id) ?? '' : '';
-    }
+    this.updateCliCatalogStatus();
+  }
+
+  private updateCliCatalogStatus() {
+    if (!this.cliCatalogStatus) return;
+    const ep = this.activeEndpoint();
+    const awaitingModels = ep && ep.kind !== 'custom-api' && !ep.model?.trim() && !ep.cliModels?.length;
+    const error = awaitingModels ? this.cliCatalogErrors.get(ep.id) ?? '' : '';
+    const status = error ? bi('Models unavailable', '模型未就绪') : awaitingModels && this.cliCatalogRequests.has(ep.id) ? bi('Reading models…', '正在读取模型…') : '';
+    if (this.cliCatalogStatus.textContent !== status) this.cliCatalogStatus.textContent = status;
+    if (this.cliCatalogStatus.title !== error) this.cliCatalogStatus.title = error;
   }
 
   private openRuntimeMenu() {
     if (this.streaming) return;
     const cli = this.activeEndpoint()?.kind !== 'custom-api' && !!this.activeEndpoint();
     this.togglePopup(this.runtimeButton, [
-      { label: bi('API agent', 'API 助手'), iconSvg: ICON.globe, checked: !cli, onSelect: () => this.selectRuntime('custom-api') },
-      { label: bi('Local CLI', '本机 CLI'), iconSvg: CLI_TERMINAL_ICON, checked: cli, onSelect: () => {
+      { label: bi('API agent', 'API 助手'), iconSvg: ICON.globe, trailingCheck: true, checked: !cli, onSelect: () => this.selectRuntime('custom-api') },
+      { label: bi('Local CLI', '本机 CLI'), iconSvg: CLI_TERMINAL_ICON, trailingCheck: true, checked: cli, onSelect: () => {
         const saved = this.plugin.settings.endpoints.find(ep => ep.id === this.plugin.settings.lastCliEndpointId && ep.kind !== 'custom-api');
         return this.selectRuntime(saved?.kind ?? this.plugin.settings.endpoints.find(ep => ep.kind !== 'custom-api')?.kind ?? 'codex-cli');
       } },
@@ -4546,42 +4511,70 @@ export class GlossaView extends ItemView {
   }
 
   private openCliProviderMenu() {
-    if (this.streaming) return;
-    this.togglePopup(this.cliProviderButton, (['codex-cli', 'claude-code-cli', 'grok-cli'] as const).map(kind => ({
-      label: CLI_PROVIDER_LABELS[kind], iconSvg: CLI_BRAND_ICONS[kind],
-      trailingCheck: true,
-      checked: this.activeEndpoint()?.kind === kind, onSelect: () => this.selectRuntime(kind),
-    })));
+    const active = this.activeEndpoint();
+    if (this.streaming || !active || active.kind === 'custom-api') return;
+    const endpoints = this.plugin.settings.endpoints;
+    const items = CLI_KINDS.map(kind => {
+      const configured = kind === active.kind ? active : endpoints.find(ep => ep.kind === kind && ep.id === this.plugin.settings.lastCliEndpointId)
+        ?? endpoints.find(ep => ep.kind === kind);
+      const binaryPath = configured?.binaryPath;
+      const cacheKey = `glossa:cli-present:${kind}`;
+      const cached: unknown = this.app.loadLocalStorage(cacheKey);
+      const visible = typeof cached === 'boolean' ? cached : !!configured;
+      const hint = kind === active.kind && this.cliCatalogErrors.has(active.id) ? bi('Models unavailable', '模型未就绪') : '';
+      return {
+        label: CLI_APPS[kind].label, iconSvg: CLI_BRAND_ICONS[kind], trailingCheck: true,
+        checked: active.kind === kind, onSelect: () => this.selectRuntime(kind, true),
+        hint, showAfterDetection: !visible,
+        readHint: async (signal: AbortSignal) => {
+          const { probeLocalCli } = await import('../providers/local_cli');
+          const result = await probeLocalCli(kind, binaryPath, signal);
+          if (signal.aborted || configured?.binaryPath !== binaryPath || result.status === 'unavailable') return visible ? hint : null;
+          const installed = result.status === 'found';
+          if (installed !== cached) this.app.saveLocalStorage(cacheKey, installed);
+          if (result.status !== 'found') return null;
+          if (kind === active.kind) {
+            await this.refreshCliCatalog(active, 'picker', result.binary);
+            return this.cliCatalogErrors.has(active.id) ? bi('Models unavailable', '模型未就绪') : '';
+          }
+          return '';
+        },
+      };
+    });
+    this.togglePopup(this.cliProviderButton, items, { emptyText: bi('No local CLI detected', '尚未检测到本机 CLI') });
   }
 
   private openApiProviderMenu() {
     if (this.streaming) return;
-    const items: PopupItem[] = this.plugin.settings.endpoints.filter(ep => ep.kind === 'custom-api').map(endpoint => ({
-      label: endpoint.label,
-      checked: this.activeEndpoint()?.id === endpoint.id,
-      onSelect: async () => {
-        if (this.streaming || !this.plugin.settings.endpoints.includes(endpoint)) return;
-        this.plugin.settings.activeEndpointId = endpoint.id;
-        this.plugin.settings.lastApiEndpointId = endpoint.id;
-        this.session.endpointId = endpoint.id;
-        await this.plugin.saveSettings();
-        this.updateRuntimeButton(); this.updateModelBtn(); this.updateReasoningPill();
-        this.persistSession();
-      },
-    }));
-    items.push({ label: bi('Manage providers…', '管理模型商…'), alwaysVisible: true, section: bi('Manage', '管理'), onSelect: () => this.openPluginSettings() });
+    const items = this.plugin.settings.endpoints.filter(ep => ep.kind === 'custom-api').map(endpoint => {
+      const icon = providerIcon(endpoint);
+      return {
+        label: endpoint.label, iconSvg: icon.svg, iconClass: icon.className, iconColor: icon.color, trailingCheck: true,
+        checked: this.activeEndpoint()?.id === endpoint.id,
+        onSelect: async () => {
+          if (this.streaming || !this.plugin.settings.endpoints.includes(endpoint)) return;
+          this.plugin.settings.activeEndpointId = endpoint.id;
+          this.plugin.settings.lastApiEndpointId = endpoint.id;
+          this.session.endpointId = endpoint.id;
+          await this.plugin.saveSettings();
+          this.updateRuntimeButton(); this.updateModelBtn(); this.updateReasoningPill();
+          this.persistSession();
+        },
+      };
+    });
+    if (!items.length) { this.togglePopup(this.apiProviderButton, [this.modelSetupHint()]); return; }
     this.togglePopup(this.apiProviderButton, items, { searchPlaceholder: bi('Search providers…', '搜索模型商…'), emptyText: bi('No matching providers', '没有匹配的模型商') });
   }
 
-  private async selectRuntime(kind: Endpoint['kind']) {
+  private async selectRuntime(kind: Endpoint['kind'], fromProviderMenu = false) {
     if (this.streaming) return;
     const settings = this.plugin.settings, active = this.activeEndpoint();
     const remembered = kind === 'custom-api' ? settings.lastApiEndpointId : settings.lastCliEndpointId;
     let endpoint = settings.endpoints.find(ep => ep.kind === kind && ep.id === remembered) ?? settings.endpoints.find(ep => ep.kind === kind);
     if (kind !== 'custom-api' && !(this.app.vault.adapter instanceof FileSystemAdapter)) { quickNotice(bi('Requires a local filesystem vault.', '需要本机文件系统库。')); return; }
     if (!endpoint) {
-      if (kind === 'custom-api') { this.openPluginSettings(); return; }
-      endpoint = { id: uid(), kind, label: CLI_PROVIDER_LABELS[kind], cliFullAgent: true, model: '' };
+      if (kind === 'custom-api') { this.openPluginSettings(true); return; }
+      endpoint = { id: uid(), kind, label: CLI_APPS[kind].label, cliFullAgent: true, model: '' };
       settings.endpoints.push(endpoint);
     }
     if (active?.kind === 'custom-api') settings.lastApiEndpointId = active.id;
@@ -4592,6 +4585,8 @@ export class GlossaView extends ItemView {
     else settings.lastCliEndpointId = endpoint.id;
     this.session.endpointId = endpoint.id;
     reconcileCliEffort(endpoint);
+    // Opening the menu already started a read for the previous selection.
+    if (fromProviderMenu && active !== endpoint) void this.refreshCliCatalog(endpoint, 'picker');
     this.updateRuntimeButton(); this.updateModelBtn(); this.updateReasoningPill();
     await this.plugin.saveSettings();
     this.persistSession();
@@ -4603,7 +4598,7 @@ export class GlossaView extends ItemView {
     if (ep && ep.kind !== 'custom-api' && !this.viewClosed && !this.streaming) void this.refreshCliCatalog(ep);
   }
 
-  private refreshCliCatalog(ep: Endpoint, force = false): Promise<void> {
+  refreshCliCatalog(ep: Endpoint, source: 'background' | 'picker' | 'settings' = 'background', detectedBinary?: string): Promise<void> {
     if (this.viewClosed || ep.kind === 'custom-api' || !(this.app.vault.adapter instanceof FileSystemAdapter)) return Promise.resolve();
     const binaryPath = ep.binaryPath ?? '', proxy = effectiveProxy(ep, this.plugin.settings.globalProxy);
     const signature = `${binaryPath}\n${proxy ?? ''}`;
@@ -4611,36 +4606,40 @@ export class GlossaView extends ItemView {
     if (pending && !pending.controller.signal.aborted && pending.signature === signature) return pending.promise;
     pending?.controller.abort();
     const attemptKey = `${ep.id}\n${signature}`;
-    if (!force && ep.cliModels?.length && ep.cliModelsBinaryPath === binaryPath && Date.now() - (ep.cliModelsUpdatedAt ?? 0) < 10 * 60_000) return Promise.resolve();
-    if (!force && Date.now() - (this.cliCatalogAttempts.get(attemptKey) ?? 0) < 60_000) return Promise.resolve();
+    if (source === 'background' && ep.cliModels?.length && ep.cliModelsBinaryPath === binaryPath && Date.now() - (ep.cliModelsUpdatedAt ?? 0) < 10 * 60_000) return Promise.resolve();
+    if (source === 'background' && Date.now() - (this.cliCatalogAttempts.get(attemptKey) ?? 0) < 60_000) return Promise.resolve();
     const controller = new AbortController(), cwd = this.app.vault.adapter.getBasePath();
     this.cliCatalogAttempts.set(attemptKey, Date.now());
-    this.cliCatalogErrors.delete(ep.id);
+    let modelsChanged = false;
     const promise = (async () => {
       try {
         const { discoverLocalCliModels } = await import('../providers/local_cli');
-        const models = await discoverLocalCliModels({ ...ep }, cwd, proxy, controller.signal);
+        const models = await discoverLocalCliModels({ ...ep }, cwd, proxy, controller.signal, detectedBinary);
         if (controller.signal.aborted || this.viewClosed || (ep.binaryPath ?? '') !== binaryPath || !this.plugin.settings.endpoints.includes(ep)) return;
-        ep.cliModels = models; ep.cliModelsUpdatedAt = Date.now(); ep.cliModelsBinaryPath = binaryPath;
+        this.cliCatalogErrors.delete(ep.id);
+        modelsChanged = JSON.stringify(ep.cliModels) !== JSON.stringify(models);
+        if (modelsChanged) ep.cliModels = models;
+        ep.cliModelsUpdatedAt = Date.now(); ep.cliModelsBinaryPath = binaryPath;
+        const previousEffort = ep.reasoningEffort;
         if (!this.streaming) reconcileCliEffort(ep);
-        await this.plugin.saveSettings();
+        await this.plugin.saveSettings({ refreshViews: modelsChanged || ep.reasoningEffort !== previousEffort });
       } catch (error: unknown) {
         if (!controller.signal.aborted && !this.viewClosed) {
           const detail = error instanceof Error ? errorMessage(error).slice(0, 300) : '';
-          const message = bi('Could not read CLI models. Check installation, login and proxy; use Refresh models to retry.', '无法读取 CLI 模型。请检查安装、登录和代理，再点击“刷新模型列表”重试。') + (detail ? `\n${detail}` : '');
+          const message = bi('Could not read CLI models. Check installation, login and proxy; reopen the CLI picker to retry.', '无法读取 CLI 模型。请检查安装、登录和代理，再打开 CLI 菜单重试。') + (detail ? `\n${detail}` : '');
           this.cliCatalogErrors.set(ep.id, message);
-          if (force) quickNotice(message, 6000);
+          if (source === 'settings') quickNotice(message, 6000);
         }
       } finally {
         if (this.cliCatalogRequests.get(ep.id)?.controller === controller) this.cliCatalogRequests.delete(ep.id);
         if (!this.viewClosed) {
-          this.updateRuntimeButton(); this.updateModelBtn(); this.updateReasoningPill();
-          if (!this.streaming && this.activeEndpoint() === ep && this.popup.isOpen() && this.popup.currentAnchor() === this.modelBtn) this.showCliModelMenu(ep);
+          this.updateCliCatalogStatus();
+          if (modelsChanged && !this.streaming && this.activeEndpoint() === ep && this.popup.isOpen() && this.popup.currentAnchor() === this.modelBtn) this.showCliModelMenu(ep);
         }
       }
     })();
     this.cliCatalogRequests.set(ep.id, { controller, promise, signature });
-    this.updateRuntimeButton();
+    this.updateCliCatalogStatus();
     return promise;
   }
 
@@ -4657,12 +4656,9 @@ export class GlossaView extends ItemView {
       await this.plugin.saveSettings();
       this.updateModelBtn(); this.updateReasoningPill();
     });
-    items.push({ label: bi('Refresh models', '刷新模型列表'), iconSvg: ICON.refresh, section: bi('Manage', '管理'), alwaysVisible: true,
-      hint: this.cliCatalogRequests.has(ep.id) ? bi('Reading…', '读取中…') : this.cliCatalogErrors.has(ep.id) ? bi('Retry', '重试') : undefined,
-      onSelect: async () => { if (!this.streaming) { await this.refreshCliCatalog(ep, true); if (!this.viewClosed && !this.streaming && this.activeEndpoint() === ep && !this.popup.isOpen()) this.showCliModelMenu(ep); } },
-    });
-    items.push({ label: bi('CLI settings…', 'CLI 设置…'), section: bi('Manage', '管理'), alwaysVisible: true, onSelect: () => this.openPluginSettings() });
-    this.popup.show(this.modelBtn, items, modelPickerOptions());
+    if (!ep.model && !ep.cliModels?.length) items.push(this.modelSetupHint());
+    if (this.popup.currentAnchor() === this.modelBtn && this.popup.isOpen()) this.popup.updateSearchResults(items);
+    else this.popup.show(this.modelBtn, items, modelPickerOptions());
   }
 
   private renderSessionControls() {
@@ -4733,9 +4729,9 @@ export class GlossaView extends ItemView {
    *  The boundary is a literal marker the provider layer scans for to split the prompt
    *  into two cache_control blocks (ephemeral on the head only). Even providers that
    *  don't honour the split still receive a syntactically valid single prompt. */
-  private async buildSystemPrompt(): Promise<string> {
+  private async buildSystemPrompt(project?: ResearchProject, scopes = this.plugin.settings.agentWorkspaceFolders): Promise<string> {
     const af = this.app.workspace.getActiveFile();
-    const folderOverride = af && this.plugin.settings.customPrompts.find(p =>
+    const folderOverride = !project && af && this.plugin.settings.customPrompts.find(p =>
       p.folderScope && af.path.startsWith(p.folderScope));
 
     // ----- STATIC (cacheable) -----
@@ -4762,96 +4758,18 @@ export class GlossaView extends ItemView {
     if (lvl === 'read-only') dyn.push(`# Permission: read-only\nWrite/edit/delete tools are disabled at this permission level. Only read-side tools are available.`);
     else if (lvl === 'workspace-write') dyn.push(`# Permission: workspace-write\nYou may modify files inside this vault. Each write requires user approval.`);
 
-    const workspaceFolders = this.plugin.settings.agentWorkspaceFolders.map(folder => folder.trim()).filter(Boolean);
+    if (project) dyn.push(projectPrompt(project));
+    const workspaceFolders = scopes.map(folder => folder.trim()).filter(Boolean);
     if (workspaceFolders.length > 0) {
       dyn.push(`# Agent workspace\nYou may read, browse, or modify files only inside these vault-relative folders: ${workspaceFolders.map(folder => `"${folder}"`).join(', ')}. Pass an allowed folder explicitly to list_files; do not attempt vault-root enumeration.`);
     }
 
     if (this.plugin.settings.loadProjectContext) {
-      const proj = await loadProjectContext(this.app);
+      const proj = await loadProjectContext(this.app, project?.root);
       if (proj) dyn.push('# Project instructions\n\n' + proj);
     }
 
     return staticHead + '\n\n<<<SYSTEM_PROMPT_DYNAMIC_BOUNDARY>>>\n\n' + dyn.join('\n\n');
-  }
-
-  /* ============================================================
-     Cost bar
-     ============================================================ */
-  /** Usage of the chat on screen, summed from its saved replies so it follows chat switches. */
-  private sessionUsage(session: ChatSession): { input: number; output: number; costUSD: number } {
-    const total = { input: 0, output: 0, costUSD: 0 };
-    for (const message of session.messages) {
-      const usage = message.usage;
-      if (!usage) continue;
-      total.input += usage.input ?? 0;
-      total.output += usage.output ?? 0;
-      total.costUSD += usage.costUSD ?? 0;
-    }
-    return total;
-  }
-
-  private renderCostBar() {
-    const usage = this.sessionUsage(this.session);
-    const hasUsage = usage.input > 0 || usage.output > 0 || usage.costUSD > 0;
-    const ctxTokens = this.ctx.totalTokens();
-    // Show the REAL model context window when we can infer it from the active
-    // model id — that's what users compare against (Codex's own UI displays
-    // 256k for codex-cli, not the plugin's 1M soft cap). Fall back to the
-    // settings maximum when the model is unknown.
-    const active = this.activeEndpoint();
-    const { maxCtx, inferred, settingsMax, source } = this.effectiveContextWindow(active?.model);
-    const hardCap = Math.floor(maxCtx * 0.92);
-
-    // Session/history contribution
-    const sessionCtxTokens = estimateSessionTokens(this.session);
-    const totalPromptTokens = ctxTokens + sessionCtxTokens;
-    const showBudget = totalPromptTokens > 0 && maxCtx > 0;
-
-    if (!this.plugin.settings.showCostBar || (!hasUsage && !showBudget)) {
-      setStyle(this.costBar, { display: 'none' }); return;
-    }
-    setStyle(this.costBar, { display: '' });
-    clear(this.costBar);
-
-    if (showBudget) {
-      const pct = Math.min(100, (totalPromptTokens / maxCtx) * 100);
-      const overHard = totalPromptTokens > hardCap;
-      const tooltip = [
-        `Current attachments: ${formatTokenCount(ctxTokens)}`,
-        `History: ${formatTokenCount(sessionCtxTokens)}`,
-        `Total: ${formatTokenCount(totalPromptTokens)} / ${formatTokenCount(maxCtx)} (${pct.toFixed(0)}%)`,
-        `Window source: ${source === 'model' ? `model table (${active?.model ?? 'unknown'})` : `settings fallback (${formatTokenCount(settingsMax)})`}`,
-        inferred && inferred !== maxCtx ? `Model window: ${formatTokenCount(inferred)}; settings cap: ${formatTokenCount(settingsMax)}` : '',
-        `Soft hard-cap marker: ${formatTokenCount(hardCap)} — attachments are dropped/compaction is attempted before sending`,
-      ].join('\n');
-      const bar = el('div', { className: 'nc-budget-bar', parent: this.costBar, title: tooltip });
-      // Sub-segments to show ctx vs. history split
-      if (ctxTokens > 0) {
-        const ctxFill = el('div', { className: 'nc-budget-fill nc-budget-ctx', parent: bar });
-        setStyle(ctxFill, { width: Math.min(100, (ctxTokens / maxCtx) * 100).toFixed(1) + '%' });
-      }
-      if (sessionCtxTokens > 0) {
-        const hist = el('div', { className: 'nc-budget-fill nc-budget-history', parent: bar });
-        setStyle(hist, { left: Math.min(100, (ctxTokens / maxCtx) * 100).toFixed(1) + '%' });
-        setStyle(hist, { width: Math.min(100, (sessionCtxTokens / maxCtx) * 100).toFixed(1) + '%' });
-      }
-      if (pct > 85 || overHard) bar.classList.add('danger');
-      else if (pct > 60) bar.classList.add('warn');
-      // Hard-cap marker
-      if (hardCap < maxCtx) {
-        const marker = el('div', { className: 'nc-budget-hard-cap', parent: bar });
-        setStyle(marker, { left: ((hardCap / maxCtx) * 100).toFixed(1) + '%' });
-      }
-      const label = `ctx ${formatTokenCount(totalPromptTokens)} / ${formatTokenCount(maxCtx)}`;
-      const lbl = el('span', { className: 'nc-budget-label' + (overHard ? ' over' : ''), text: label, parent: this.costBar });
-      lbl.title = tooltip;
-    }
-    if (hasUsage) {
-      el('span', { text: bi(`usage in ${formatTokenCount(usage.input)}`, `输入 ${formatTokenCount(usage.input)}`), parent: this.costBar });
-      el('span', { text: bi(`out ${formatTokenCount(usage.output)}`, `输出 ${formatTokenCount(usage.output)}`), parent: this.costBar });
-      if (usage.costUSD > 0) el('span', { text: `$${usage.costUSD.toFixed(4)}`, parent: this.costBar });
-    }
   }
 
   /* ============================================================
@@ -4874,9 +4792,11 @@ export class GlossaView extends ItemView {
   }
 
   /** Open an empty chat. A chat that is still running keeps running in the background. */
-  startNewSession() {
+  startNewSession(folderId?: string) {
     this.persistSession();
-    this.showSession(this.newSession());
+    const session = this.newSession();
+    if (typeof folderId === 'string') session.folderId = folderId;
+    this.showSession(session);
   }
 
   private async loadSession(id: string) {
@@ -4903,10 +4823,15 @@ export class GlossaView extends ItemView {
   /** Put `session` on screen. Running turns are only detached from the old screen, never stopped. */
   private showSession(session: ChatSession) {
     this.detachRun();
+    this.historyCursor = -1;
+    this.historyDraft = '';
     // Composer work started for the previous chat (pasted images still
     // preparing, a send waiting for attachments) must not land in this one.
     this.sessionToken++;
+    this.currentSelection = null;
+    this.renderSelectionPreview();
     this.session = session;
+    this.renderContextBar();
     this.historyWindow = latestHistoryWindow(session.messages);
     this.stickToBottom = true;
     if (session.messages.length === 0) {
@@ -4922,7 +4847,6 @@ export class GlossaView extends ItemView {
     this.rebuildPlanFromSession();
     this.syncRunChrome();
     this.updateTokenBadge();
-    this.renderCostBar();
     this.notifyRuns();
   }
 
@@ -5090,33 +5014,12 @@ export class GlossaView extends ItemView {
   }
 }
 
-/** Activity shown while the model works before anything arrives. */
-function thinkingLabel(): string {
-  return bi('Thinking...', '思考中…');
-}
-
-/** Title of a reasoning card; `null` while nothing has arrived yet. */
-function reasoningLabel(chars: number | null, streaming = false): string {
-  if (chars === null) return bi('🧠 Reasoning (streaming…)', '🧠 推理（生成中…）');
-  const n = chars.toLocaleString();
-  return streaming
-    ? bi(`🧠 Reasoning (${n} chars · streaming)`, `🧠 推理（${n} 字符 · 生成中）`)
-    : bi(`🧠 Reasoning (${n} chars)`, `🧠 推理（${n} 字符）`);
-}
-
 function extractThinking(src: string): { visible: string; thinking: string } {
   if (!src) return { visible: '', thinking: '' };
   const re = /<(think|thinking|reasoning)>([\s\S]*?)<\/\1>/gi;
   let thinking = '';
   const visible = src.replace(re, (_match: string, _tag: string, inner: string) => { thinking += (thinking ? '\n\n---\n\n' : '') + inner.trim(); return ''; }).trim();
   return { visible, thinking };
-}
-
-function formatElapsed(ms: number): string {
-  if (ms < 1000) return `${ms}ms`;
-  if (ms < 60_000) return `${(ms / 1000).toFixed(1)}s`;
-  const m = Math.floor(ms / 60_000); const s = Math.floor((ms % 60_000) / 1000);
-  return `${m}m${s}s`;
 }
 
 function pillIcon(it: ContextItem): string {

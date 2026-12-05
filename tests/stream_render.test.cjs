@@ -117,4 +117,15 @@ exports.run = async (t, loadModule) => {
   view.scheduleStreamingRender();
   await advance(200);
   t.eq(nextBody.textContent, 'Next segment', 'finishing one segment does not stop the next segment');
+
+  view.hub.screenFor = () => view;
+  run.buf = '';
+  run.activity = { status: 'thinking', label: 'Thinking...', startedAt: 1 };
+  view.appendRunText(run, ' ');
+  t.eq(run.activity.status, 'thinking', 'a whitespace delta does not end the initial wait');
+  view.appendRunText(run, '这篇文章有 **6 个主要章节**，从 *Introduction* 开始。');
+  t.eq(run.activity.status, 'idle', 'visible prose dismisses the thinking timer before the final event');
+  t.ok(view.liveRun() === run, 'receiving prose keeps cancellation and later tool events available');
+  await advance(200);
+  t.ok(renders.some(call => call.text === run.buf), 'inline bold and italics use Markdown rendering before the turn ends');
 };

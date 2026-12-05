@@ -76,7 +76,7 @@ export function parseJsonReply(text: string): unknown {
 }
 
 export function parseExamples(value: unknown): LearningExample[] {
-  if (!Array.isArray(value) || value.length < 3 || value.length > 5) throw new Error('Use 3–5 examples, including two positive examples and one negative example.');
+  if (!Array.isArray(value) || value.length < 3 || value.length > 12) throw new Error('Use 3–12 examples, including two positive examples and one negative example.');
   const examples = value.map((raw: unknown) => {
     const entry = objectValue(raw);
     if (typeof entry.shouldTrigger !== 'boolean') throw new Error('Each example needs shouldTrigger.');
@@ -116,7 +116,7 @@ export function parseLearningContent(value: unknown): LearningContent {
     examples: parseExamples(data.examples),
     ...(data.fileExamples === undefined ? {} : { fileExamples: parseFileExamples(data.fileExamples) }),
   };
-  if (content.fileExamples?.length && learningSignature(content).length > 200000) throw new Error('Skill and examples exceed the evaluation input limit. Shorten the examples.');
+  if (learningSignature(content).length > 200000) throw new Error('Skill and examples exceed the evaluation input limit. Shorten the examples.');
   const issues = validateSkillDefinition(learningSkill(content));
   if (issues.length) throw new Error(issues.map(issue => issue.message).join('\n'));
   return content;
@@ -139,7 +139,7 @@ export function parseLearningEvaluation(value: unknown, minimumRows = 3): Learni
       outputTokens: item.outputTokens === undefined ? undefined : number(item.outputTokens),
     };
   };
-  if (!Array.isArray(data.rows) || data.rows.length < minimumRows || data.rows.length > 5) throw new Error('Invalid evaluation rows.');
+  if (!Array.isArray(data.rows) || data.rows.length < minimumRows || data.rows.length > 12) throw new Error('Invalid evaluation rows.');
   return {
     signature: textField(data.signature, 'Evaluation input', 200000),
     baselineId: data.baselineId === null ? null : textField(data.baselineId, 'Baseline version', 200),

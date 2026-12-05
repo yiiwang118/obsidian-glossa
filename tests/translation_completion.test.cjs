@@ -19,6 +19,27 @@ exports.run = async function(t, loadModule) {
     return chunks;
   };
   try {
+    for (const apiStyle of ['openai','anthropic']) {
+      let cancelled = false;
+      window.fetch = async () => {
+        let fallback;
+        return new Response(new ReadableStream({
+          start(controller) {
+            const rows = apiStyle === 'openai'
+              ? [{ choices:[{delta:{content:'Answer'}}] }, { choices:[],usage:{completion_tokens:7} }, '[DONE]']
+              : [{ type:'content_block_delta',delta:{type:'text_delta',text:'Answer'} },
+                { type:'message_delta',delta:{stop_reason:'end_turn'},usage:{output_tokens:7} }, { type:'message_stop' }];
+            for (const row of rows) controller.enqueue(new TextEncoder().encode('data: ' + (typeof row === 'string' ? row : JSON.stringify(row)) + '\n\n'));
+            fallback = setTimeout(() => controller.close(), 500);
+          },
+          cancel() { clearTimeout(fallback); cancelled = true; },
+        }));
+      };
+      const chunks = await collect(new CustomApiProvider({ ...endpoint, apiStyle, useObsidianFetch:false }));
+      const last = chunks.at(-1);
+      t.ok(cancelled && last.type === 'final' && last.text === 'Answer' && last.usage.output === 7,
+        apiStyle + ' completes with text and usage at the terminal event while the connection stays open');
+    }
     for (const useObsidianFetch of [false, true]) {
       for (const blockType of ['thinking', 'redacted_thinking', 'none']) {
         for (const stopReason of ['max_tokens', 'end_turn']) {

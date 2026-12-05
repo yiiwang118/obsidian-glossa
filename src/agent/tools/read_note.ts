@@ -108,16 +108,18 @@ export const readNote: ToolImpl = buildTool({
   describe: a => `read ${a.path}${a.start_line ? ` lines ${a.start_line}-${a.end_line ?? '...'}` : ''}`,
   spec: {
     name: 'read_note',
-    description: 'Read one explicitly targeted vault file before editing or answering about its body. Optional 1-based line ranges avoid loading irrelevant content. Set include_outgoing_links only when a small link summary can avoid another tool call. Full reads are capped at 50,000 characters or 5,000 lines. Do not call when the same current-file content is already attached in context.',
+    description: 'Read a known vault file. Long Markdown: outline first, then section or line range. Default content: 50,000 chars / 5,000 lines. Outlines contain no body evidence. Skip content already attached.',
     parameters: {
       type: 'object',
       properties: {
-        path: { type: 'string', description: 'Vault-relative path, e.g. "Notes/Foo.md"' },
-        start_line: { type: 'integer', minimum: 1, description: 'Optional 1-based first line. Defaults to 1 when another range field is set.' },
-        end_line: { type: 'integer', minimum: 1, description: 'Optional inclusive last line. Takes precedence over max_lines.' },
-        max_lines: { type: 'integer', minimum: 1, maximum: 5_000, description: 'Lines to return when end_line is omitted. Default 200.' },
-        include_outgoing_links: { type: 'boolean', description: 'Append a compact outgoing-link list. Default false.' },
-        outgoing_link_limit: { type: 'integer', minimum: 1, maximum: 50, description: 'Maximum outgoing links when included. Default 12.' },
+        path: { type: 'string', description: 'Vault-relative path.' },
+        mode: { type: 'string', enum: ['content', 'outline', 'section'], description: 'Default content. outline: 100 headings / 8k chars, paginate via start_line. section includes nested subsections.' },
+        heading: { type: 'string', minLength: 1, description: 'Exact unique title for section. For duplicates, use content with line ranges.' },
+        start_line: { type: 'integer', minimum: 1, description: '1-based first line; default 1.' },
+        end_line: { type: 'integer', minimum: 1, description: 'Inclusive last line; overrides max_lines.' },
+        max_lines: { type: 'integer', minimum: 1, maximum: 5_000, description: 'Range size; default 200.' },
+        include_outgoing_links: { type: 'boolean', description: 'Append links; default false.' },
+        outgoing_link_limit: { type: 'integer', minimum: 1, maximum: 50, description: 'Link limit; default 12.' },
       },
       required: ['path'],
       additionalProperties: false,
@@ -129,10 +131,19 @@ export const readNote: ToolImpl = buildTool({
     catch (e: unknown) { return toolFailure('INVALID_PATH', `Error: ${errorMessage(e)}`); }
     const f = app.vault.getAbstractFileByPath(path);
     if (!(f instanceof TFile)) return toolFailure('FILE_NOT_FOUND', `Error: file not found: ${path}`);
-    const text = await app.vault.read(f);
     try {
+      const text = await app.vault.read(f);
       const input = inputRecord(args);
+      const mode = input.mode;
+      if (mode !== undefined && mode !== 'content' && mode !== 'outline' && mode !== 'section') {
+        return toolFailure('INVALID_MODE', 'Error: mode must be content, outline or section.');
+      }
+      if ((mode === 'outline' || mode === 'section') && !['md', 'markdown'].includes(f.extension.toLowerCase())) {
+        return toolFailure('INVALID_MODE', 'Error: outline and section modes require Markdown. Use content mode for other text files.');
+      }
       const body = formatNoteRead(path, text, {
+        mode: mode === 'outline' || mode === 'section' ? mode : 'content',
+        heading: typeof input.heading === 'string' ? input.heading : undefined,
         startLine: optionalNumber(input.start_line),
         endLine: optionalNumber(input.end_line),
         maxLines: optionalNumber(input.max_lines),

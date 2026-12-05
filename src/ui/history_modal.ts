@@ -4,6 +4,8 @@ import type GlossaPlugin from '../main';
 import type { ChatSummary } from '../chat_store';
 import { debounce, setTrustedSvg } from '../utils/dom';
 import { t, bi } from '../utils/i18n';
+import { editProject } from './research_project';
+import { confirmModal } from './confirm_modal';
 import { sessionFolder } from '../utils/chat_folders';
 
 /* ============================================================
@@ -224,6 +226,7 @@ class HistoryPopover {
   }
 
   private renderFolders() {
+    this.plugin.getView?.()?.refreshProjectLabel?.();
     this.foldersEl.empty();
     const folders = this.plugin.store.listFolders();
     const sessions = this.plugin.store.listSessions();
@@ -253,8 +256,15 @@ class HistoryPopover {
 
   private folderMenu(id: string, name: string, event: MouseEvent) {
     const menu = new Menu();
+    const project = this.plugin.store.listFolders().find(f => f.id === id)?.project;
+    menu.addItem(it => it.setTitle(project ? bi('Project settings','项目设置') : bi('Set as project','设为项目'))
+      .setIcon('book-open').onClick(() => editProject(this.plugin,id,()=>this.renderFolders())));
+    menu.addItem(it => it.setTitle(bi('New chat in folder','在此目录新建对话')).setIcon('plus').onClick(async () => {
+      this.onClose(); await this.plugin.activateView(); this.plugin.getView()?.startNewSession(id);
+    }));
     menu.addItem(it => it.setTitle(bi('Rename folder', '重命名目录')).setIcon('pencil').onClick(() => this.editFolder(id, name)));
     menu.addItem(it => it.setTitle(bi('Remove folder · keep chats', '删除目录 · 保留对话')).setIcon('folder-minus').onClick(async () => {
+      if (project && !await confirmModal(this.plugin.app,{title:name,body:bi('Delete project findings and history? Chats remain.', '删除项目结论和版本历史？对话会保留。'),confirmText:bi('Delete','删除'),danger:true})) return;
       await this.plugin.store.deleteFolder(id);
       if (this.folderId === id) this.folderId = '';
       this.renderFolders(); this.renderList();

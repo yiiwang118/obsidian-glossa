@@ -82,17 +82,20 @@ function nodeStreamingHttpRequest(input: RequestInfo | URL, init?: RequestInit):
 }
 
 function responseFromNode(response: NodeIncomingMessage): Response {
+  let cancelled = false;
   const body = new ReadableStream<Uint8Array>({
     start(controller) {
       response.on('data', chunk => {
+        if (cancelled) return;
         const bytes = nodeChunkBytes(chunk);
         if (bytes) controller.enqueue(bytes);
         else controller.error(new Error('Native HTTP returned an unsupported body chunk.'));
       });
-      response.once('end', () => controller.close());
+      response.once('end', () => { if (!cancelled) controller.close(); });
       response.once('error', reason => controller.error(asError(reason)));
     },
     cancel() {
+      cancelled = true;
       response.destroy();
     },
   });

@@ -399,7 +399,7 @@ export class CustomApiProvider implements LLMProvider {
     // (rare but possible on misbehaving proxies that don't honor SSE
     // line-chunking).
     let searchStart = 0;
-    while (true) {
+    openAIStream: while (true) {
       const { value, done } = await reader.read();
       lastChunkAt = Date.now();
       if (done) break;
@@ -413,7 +413,8 @@ export class CustomApiProvider implements LLMProvider {
         const line = raw.trim();
         if (line.startsWith('data:')) {
           const data = line.slice(5).trim();
-          if (data !== '[DONE]') {
+          if (data === '[DONE]') break openAIStream;
+          if (data) {
             let ev: WireReply;
             try { ev = dataRecord(JSON.parse(data) as unknown); }
             catch { ev = null; }
@@ -449,6 +450,8 @@ export class CustomApiProvider implements LLMProvider {
     }
     } finally {
       window.clearInterval(watchdog);
+      void reader.cancel().catch(() => {});
+      reader.releaseLock();
     }
     const tail = thinkTags.flush();
     if (tail.reasoning) { yield { type: 'reasoning', text: tail.reasoning }; bufReasoning += tail.reasoning; }
@@ -629,7 +632,7 @@ export class CustomApiProvider implements LLMProvider {
     // rationale. Avoids re-splitting the entire buf on every chunk arrival
     // when a tool-call's JSON args runs long without an embedded newline.
     let searchStart = 0;
-    while (true) {
+    anthropicStream: while (true) {
       const { value, done } = await reader.read();
       lastChunkAt = Date.now();
       if (done) break;
@@ -673,6 +676,7 @@ export class CustomApiProvider implements LLMProvider {
                 }
               }
               usage = mergeAnthropicStreamUsage(usage, ev);
+              if (ev.type === 'message_stop') break anthropicStream;
             }
           }
         }
@@ -682,6 +686,8 @@ export class CustomApiProvider implements LLMProvider {
     }
     } finally {
       window.clearInterval(watchdog);
+      void reader.cancel().catch(() => {});
+      reader.releaseLock();
     }
     if (timedOut) {
       yield { type: 'error', error: 'No data from server for 90s — connection timed out. The model or proxy may have dropped the stream.' };

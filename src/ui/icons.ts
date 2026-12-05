@@ -1,80 +1,32 @@
+import { PIVOT_COLOR_BODY, PIVOT_MONO_BODY } from './pivot_mark';
+
 
 /* Inline SVG icons (Lucide-style). */
 
 const svg = (path: string, extras = '') =>
   `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" ${extras}>${path}</svg>`;
 
-/* ============================================================
-   Glossa mark — the user-authored cloud-moon-sparkles glyph.
-   Two-tone cyan→blue→purple gradient burned into the stroke so the
-   icon stays in brand colour in brand surfaces (tab, role badge,
-   empty-state hero), independent of light/dark theme. viewBox cropped tight to the
-   artwork so Obsidian's icon system renders it crisply at 16-24px.
-   setTrustedSvg gives each rendered copy its own gradient ID so hidden or
-   removed icons cannot affect another copy's paint server.
-   ============================================================ */
-const GLOSSA_MARK_PATHS = `<path d="M120.2 131.7 C112.4 125.1 108.2 115.8 109.1 105.6 C110.4 91.1 121.7 80.6 136.2 79.9 C140.7 64.6 154.3 55.1 171.5 54.2 C178.1 53.9 184.1 54.9 189.8 57.1 M226.9 72.5 C235.1 77.6 239.8 86.3 239.2 96.2 C246.2 100.6 249.8 108.5 249 117 C247.9 130.3 236.8 140.4 222.7 140.4 C218.5 149.6 209.8 155.7 199.5 155.8 C190.5 156 182.8 151.9 178.1 145.3 C172.8 150.8 165.5 153.8 157.7 153.4 C150.7 153.1 144.7 150.6 139.9 146.3"/><path d="M175.8 73.3 C160.9 79.1 151.1 94.2 153.4 110.6 C156.3 131.2 175.5 145.4 196.1 142.4 C205.7 141.1 214.1 136.2 220 129 C216.7 130.6 213.1 131.7 209.2 132.2 C189.2 135.1 170.8 121.2 168 101.3 C166.5 90.8 169.7 80.8 175.8 73.3Z"/><circle cx="140.1" cy="143.8" r="15.9"/><circle cx="118.8" cy="168.3" r="7.6"/><path d="M208.9 52 C210.8 61.1 214.5 64.8 223.6 66.7 C214.5 68.6 210.8 72.3 208.9 81.4 C207 72.3 203.3 68.6 194.2 66.7 C203.3 64.8 207 61.1 208.9 52Z"/><path d="M195.5 84.5 C197 91.1 199.7 93.9 206.2 95.4 C199.7 96.9 197 99.6 195.5 106.2 C194 99.6 191.3 96.9 184.7 95.4 C191.3 93.9 194 91.1 195.5 84.5Z"/>`;
+/* Preserve the supplied artwork's full silhouette: layered rings, cutouts,
+   fragments and tapered axis. A tighter square viewBox makes the original
+   geometry larger without thickening or removing its details. No clip path
+   or shared paint-server IDs are required for this monochrome source. */
+export const GLOSSA_MARK_SVG = `<svg class="g-pivot-detail" width="26" height="26" viewBox="84 83.5 1086 1086" xmlns="http://www.w3.org/2000/svg" aria-hidden="true" stroke="none">${PIVOT_MONO_BODY}</svg>`;
 
-export const GLOSSA_MARK_SVG = `<svg viewBox="98 38 154 154" xmlns="http://www.w3.org/2000/svg" fill="none"><defs><linearGradient id="glossa-mark-grad" x1="104" y1="172" x2="238" y2="52" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#10c8f4"/><stop offset="0.48" stop-color="#2f86ff"/><stop offset="1" stop-color="#654cf3"/></linearGradient></defs><g stroke="url(#glossa-mark-grad)" stroke-width="6" stroke-linecap="round" stroke-linejoin="round">${GLOSSA_MARK_PATHS}</g></svg>`;
+// Keep the original geometry in native chrome too, including its ring cutouts.
+// Inherit host color and size rather than the message mark's fixed deep ink.
+// addIcon supplies a 100×100 outer SVG; map the crop directly into that viewport.
+export const GLOSSA_RIBBON_SVG = `<g transform="scale(0.09208103131) translate(-84 -83.5)" stroke="none">${PIVOT_MONO_BODY}</g>`;
 
-/* Same mark, but monochrome. Used only for Obsidian's ribbon so it matches
-   the host app's other sidebar icons and inherits theme color via currentColor. */
-export const GLOSSA_RIBBON_SVG = `<svg viewBox="98 38 154 154" xmlns="http://www.w3.org/2000/svg" fill="none"><g stroke="currentColor" stroke-width="6" stroke-linecap="round" stroke-linejoin="round">${GLOSSA_MARK_PATHS}</g></svg>`;
-
-/* ============================================================
-   Aurora orb — empty-state hero (v2: echoes the brand mark)
-   ------------------------------------------------------------
-   Composition:
-     • Soft cyan→blue→purple radial halo (same colour story as the
-       Glossa mark's stroke gradient, just diffused)
-     • The brand mark itself, rendered at the centre with its native
-       cyan→blue→purple linearGradient stroke
-   This replaces the earlier solid violet sphere — that one clashed
-   with the cyan-blue-purple identity of the icon and gave the empty
-   state a disconnected feel.
-   Two wrapper `<g>`s isolate the breath animations from the inner
-   `transform` math: the outer wrap scales while the inner mark keeps
-   its translate-scale-translate positioning intact (CSS would replace
-   the entire SVG transform otherwise, breaking the mark's position).
-   ============================================================ */
-export const AURORA_ORB_SVG = `<svg viewBox="0 0 128 128" xmlns="http://www.w3.org/2000/svg" fill="none">
-  <defs>
-    <radialGradient id="g-orb-halo" cx="50%" cy="50%" r="50%">
-      <stop offset="0%"   stop-color="#654cf3" stop-opacity="0.40"/>
-      <stop offset="38%"  stop-color="#2f86ff" stop-opacity="0.22"/>
-      <stop offset="78%"  stop-color="#10c8f4" stop-opacity="0.06"/>
-      <stop offset="100%" stop-color="#10c8f4" stop-opacity="0"/>
-    </radialGradient>
-    <linearGradient id="g-orb-mark-grad" x1="20" y1="108" x2="108" y2="20" gradientUnits="userSpaceOnUse">
-      <stop offset="0"    stop-color="#10c8f4"/>
-      <stop offset="0.48" stop-color="#2f86ff"/>
-      <stop offset="1"    stop-color="#654cf3"/>
-    </linearGradient>
-    <filter id="g-orb-soft" x="-50%" y="-50%" width="200%" height="200%">
-      <feGaussianBlur stdDeviation="2.2"/>
-    </filter>
-  </defs>
-  <g class="g-orb-halo-wrap">
-    <circle class="g-orb-halo" cx="64" cy="64" r="62" fill="url(#g-orb-halo)" filter="url(#g-orb-soft)"/>
-  </g>
-  <g class="g-orb-mark-wrap">
-    <g class="g-orb-mark"
-       stroke="url(#g-orb-mark-grad)"
-       stroke-width="11"
-       stroke-linecap="round"
-       stroke-linejoin="round"
-       transform="translate(64 64) scale(0.50) translate(-175 -115)">
-      <path d="M120.2 131.7 C112.4 125.1 108.2 115.8 109.1 105.6 C110.4 91.1 121.7 80.6 136.2 79.9 C140.7 64.6 154.3 55.1 171.5 54.2 C178.1 53.9 184.1 54.9 189.8 57.1 M226.9 72.5 C235.1 77.6 239.8 86.3 239.2 96.2 C246.2 100.6 249.8 108.5 249 117 C247.9 130.3 236.8 140.4 222.7 140.4 C218.5 149.6 209.8 155.7 199.5 155.8 C190.5 156 182.8 151.9 178.1 145.3 C172.8 150.8 165.5 153.8 157.7 153.4 C150.7 153.1 144.7 150.6 139.9 146.3"/>
-      <path d="M175.8 73.3 C160.9 79.1 151.1 94.2 153.4 110.6 C156.3 131.2 175.5 145.4 196.1 142.4 C205.7 141.1 214.1 136.2 220 129 C216.7 130.6 213.1 131.7 209.2 132.2 C189.2 135.1 170.8 121.2 168 101.3 C166.5 90.8 169.7 80.8 175.8 73.3Z"/>
-      <circle cx="140.1" cy="143.8" r="15.9"/>
-      <circle cx="118.8" cy="168.3" r="7.6"/>
-      <path d="M208.9 52 C210.8 61.1 214.5 64.8 223.6 66.7 C214.5 68.6 210.8 72.3 208.9 81.4 C207 72.3 203.3 68.6 194.2 66.7 C203.3 64.8 207 61.1 208.9 52Z"/>
-      <path d="M195.5 84.5 C197 91.1 199.7 93.9 206.2 95.4 C199.7 96.9 197 99.6 195.5 106.2 C194 99.6 191.3 96.9 184.7 95.4 C191.3 93.9 194 91.1 195.5 84.5Z"/>
-    </g>
-  </g>
+export const GLOSSA_LOGO_SVG = `<svg class="g-pivot-mark" viewBox="84 83.5 1086 1086" xmlns="http://www.w3.org/2000/svg" aria-hidden="true" fill="none" stroke="none">
+  <g class="g-pivot-color">${PIVOT_COLOR_BODY}</g><g class="g-pivot-contrast">${PIVOT_MONO_BODY}</g>
 </svg>`;
 
 export const ICON = {
+  eye: svg('<path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12Z"/><circle cx="12" cy="12" r="3"/>'),
+  lock: svg('<rect x="5" y="10" width="14" height="11" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3m-4 5v2"/>'),
+  shieldAlert: svg('<path d="M12 3 4 6v6c0 4.8 3.3 7.5 8 9 4.7-1.5 8-4.2 8-9V6Z"/><path d="M12 8v5m0 3h.01"/>'),
+  languages: svg('<path d="M3 6h12M9 3v3m3 0c-1 5-4 9-9 12m2-8c1 2.5 3.5 5 6 6.5M13 21l4.5-11L22 21m-7.5-3.5h6"/>'),
+  outline: svg('<rect x="4" y="3" width="16" height="18" rx="2.5"/><path d="M8 8h8m-8 4h8m-8 4h4"/>'),
   plus: svg(`<path d="M12 5v14M5 12h14"/>`),
   search: svg(`<circle cx="11" cy="11" r="8"/><path d="m21 21-4.35-4.35"/>`),
   cog: svg(`<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/>`),

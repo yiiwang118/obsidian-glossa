@@ -6,7 +6,7 @@ import obsidianmd from 'eslint-plugin-obsidianmd';
 // Public scanner configuration:
 // https://github.com/obsidianmd/eslint-plugin/blob/master/docs/configuration.md#community-plugin-scanner-configuration
 const securityRules = new Set([
-  'no-eval', 'no-implied-eval', 'no-unsanitized/method',
+  'no-eval', '@typescript-eslint/no-implied-eval', 'no-unsanitized/method',
   'no-unsanitized/property', 'obsidianmd/regex-lookbehind', 'obsidianmd/no-forbidden-elements',
 ]);
 const typeSafetyRules = [
@@ -16,7 +16,6 @@ const typeSafetyRules = [
 const skippedRules = [
   'no-undef',
   '@typescript-eslint/restrict-template-expressions', '@typescript-eslint/no-base-to-string', 'import/no-unresolved',
-  'obsidianmd/validate-manifest', 'obsidianmd/validate-license',
   'obsidianmd/commands/no-command-in-command-id', 'obsidianmd/commands/no-plugin-id-in-command-id',
 ];
 const recommended = obsidianmd.configs.recommended.map(config => ({
@@ -33,7 +32,7 @@ const eslint = new ESLint({
     { languageOptions: { parserOptions: { projectService: true, tsconfigRootDir: process.cwd() } } },
     ...recommended,
     {
-      files: ['**/*.{ts,tsx,js,jsx}'],
+      files: ['**/*.{ts,tsx}'],
       rules: {
         ...Object.fromEntries([...securityRules].map(rule => [rule, 'error'])),
         ...Object.fromEntries(typeSafetyRules.map(rule => [rule, 'warn'])),
@@ -42,9 +41,9 @@ const eslint = new ESLint({
     },
   ],
 });
-// Manifest and release assets have separate validation in release_check.cjs.
+// Use the dedicated manifest and license rules alongside the release asset checks.
 // All runtime source is in src; test/build scripts follow the scanner's exclusions.
-const results = await eslint.lintFiles(['src/**/*.ts', 'package.json']);
+const results = await eslint.lintFiles(['src/**/*.ts', 'package.json', 'manifest.json', 'LICENSE']);
 const errors = results.reduce((sum, file) => sum + file.errorCount, 0);
 const warnings = results.reduce((sum, file) => sum + file.warningCount, 0);
 const formatted = (await eslint.loadFormatter('stylish')).format(results);

@@ -267,9 +267,7 @@
 .nc-tool-event-elapsed,
 .nc-msg-time,
 .nc-token-badge,
-.nc-budget-label,
-.nc-history-modal-count,
-.nc-cost-bar { font-variant-numeric: tabular-nums; }
+.nc-history-modal-count { font-variant-numeric: tabular-nums; }
 
 @media (prefers-reduced-motion: no-preference) {
   .nc-fade-in { animation: nc-fade-in var(--nc-dur-2) var(--nc-ease); }
@@ -884,53 +882,51 @@
 .nc-msg.user > .nc-selection-echo { background: transparent; border: 0; margin-top: 3px; padding: 0; }
 
 /* Quick translation stays outside chat history and follows the active selection. */
-.nc-selection-translation-action {
+/* The PDF text layer already supplies the opacity used for native selections. */
+.textLayer ::highlight(glossa-pdf-sidebar-selection) {
+  background-color: var(--color-accent);
+}
+.textLayer br::highlight(glossa-pdf-sidebar-selection) {
+  background-color: transparent;
+}
+
+body button.nc-selection-translation-action {
   position: fixed;
   z-index: calc(var(--layer-popover, 1000) + 1);
   display: inline-flex;
-  width: 36px;
-  height: 36px;
-  min-width: 36px;
-  min-height: 36px;
-  padding: 4px;
+  box-sizing: border-box;
+  width: 26px;
+  height: 26px;
+  min-width: 26px;
+  min-height: 26px;
+  padding: 0;
   align-items: center;
   justify-content: center;
-  color: #2776c7;
+  color: var(--text-normal);
   background: var(--background-primary);
-  border: 2px solid rgba(74, 118, 230, 0.62);
-  border-radius: 7px;
-  box-shadow: 0 6px 18px rgba(37, 99, 235, 0.2), 0 2px 5px rgba(15, 23, 42, 0.14);
+  border: 1px solid var(--background-modifier-border-hover);
+  border-radius: 50%;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.14);
   cursor: pointer;
-  animation: nc-selection-translation-action-in 120ms ease-out;
+  animation: nc-selection-translation-action-in 70ms ease-out;
 }
-.nc-selection-translation-action:hover,
-.nc-selection-translation-action:focus-visible {
-  color: #185fa9;
-  background: rgba(74, 118, 230, 0.1);
-  border-color: rgba(74, 118, 230, 0.9);
+body button.nc-selection-translation-action:hover,
+body button.nc-selection-translation-action:focus-visible {
+  color: var(--interactive-accent);
+  border-color: currentColor;
 }
-.nc-selection-translation-action-mark {
-  display: inline-flex;
-  width: 27px;
-  height: 27px;
-  flex: 0 0 27px;
-  align-items: center;
-  justify-content: center;
+.nc-selection-translation-action-mark,
+.nc-selection-translation-action-mark > svg.g-pivot-detail {
+  display: block;
+  width: 18px;
+  height: 18px;
+  flex: none;
+  color: inherit;
   pointer-events: none;
-}
-.nc-selection-translation-action-mark > svg {
-  width: 27px;
-  height: 27px;
-  min-width: 27px;
-  min-height: 27px;
-  max-width: 27px;
-  max-height: 27px;
-  flex: 0 0 27px;
 }
 .nc-selection-translation-action.is-auto-pending::after {
   position: absolute;
-  width: 42px;
-  height: 42px;
+  inset: -1px;
   border: 2px solid transparent;
   border-top-color: var(--interactive-accent);
   border-radius: 50%;
@@ -939,7 +935,7 @@
   pointer-events: none;
 }
 @keyframes nc-selection-translation-action-in {
-  from { opacity: 0; transform: translateY(2px) scale(0.94); }
+  from { opacity: 0.8; transform: scale(0.96); }
   to { opacity: 1; transform: translateY(0) scale(1); }
 }
 .nc-selection-translation-popover {
@@ -1350,7 +1346,7 @@
   color: var(--text-normal);
 }
 @media (prefers-reduced-motion: reduce) {
-  .nc-selection-translation-action,
+  body button.nc-selection-translation-action,
   .nc-selection-translation-action.is-auto-pending::after,
   .nc-selection-translation-popover,
   .nc-selection-translation-spinner,
@@ -1409,9 +1405,17 @@
   display: inline-flex; align-items: center; justify-content: center;
   flex-shrink: 0;
 }
-/* Glossa mark is rendered with a baked-in gradient, so do NOT inherit
-   currentColor here. opacity:1 keeps the gradient saturation crisp. */
+/* Keep every vector detail while matching the surrounding theme's icon tone. */
 .nc-msg-role .nc-role-icon svg { width: 100%; height: 100%; opacity: 1; }
+.nc-msg.assistant:not(.compact-summary) > .nc-msg-role .nc-role-icon {
+  width: 22px;
+  height: 22px;
+}
+.g-pivot-detail { color: #100d14; }
+.theme-dark .g-pivot-detail { color: #eeeaf3; }
+.nc-msg.assistant > .nc-msg-role .g-pivot-detail {
+  color: var(--icon-color, var(--text-muted));
+}
 .nc-msg.assistant .nc-msg-role { color: var(--nc-accent); }
 .nc-msg.assistant .nc-msg-role .nc-role-name {
   letter-spacing: 0.1px;
@@ -1420,8 +1424,7 @@
   font-size: calc(var(--nc-base-font, 13px) - 1px);
 }
 /* The per-message elapsed-time counter is hidden by default — users found it
-   busy. A single overall token/budget bar at the bottom of the input still
-   indicates session-level progress. Streaming is now signalled only by the
+   busy. Streaming is signalled by the
    subtle accent-shimmer on the "Glossa" role label. */
 .nc-msg-elapsed { display: none; }
 
@@ -2753,45 +2756,10 @@ details[open] > .nc-selection-echo-summary::before { transform: rotate(90deg); }
   max-width: 320px;
   animation: nc-fade-in var(--nc-dur-3) var(--nc-ease);
 }
-.nc-empty-icon {
-  /* Bumped to 104 (was 88) — the new orb features the actual brand
-     mark inside the halo, which has more visual detail than the prior
-     solid sphere and reads small at 88. Halo + mark + halo's soft
-     blur extend slightly beyond the SVG viewBox bounds, so we let
-     overflow be visible. */
-  width: 104px; height: 104px;
-  margin: 0 auto 14px;
-  display: flex; align-items: center; justify-content: center;
-  overflow: visible;
-}
-.nc-empty-icon svg { width: 104px; height: 104px; opacity: 1; overflow: visible; }
+.g-pivot-mark .g-pivot-contrast { display: none; }
+.theme-dark .g-pivot-mark .g-pivot-color { display: none; }
+.theme-dark .g-pivot-mark .g-pivot-contrast { display: inline; color: var(--text-normal); }
 
-/* Aurora orb (v2) — two breathing layers driven by CSS animations:
-   • halo: opacity + scale pulse, soft cyan→blue→purple radial gradient
-     under a heavy blur. Slowly drifts in/out so the brand mark above
-     reads as a glowing source of light, not a static glyph.
-   • mark: very gentle scale breath, offset phase from the halo so the
-     two cycles never align — keeps motion organic instead of robotic.
-   The wrappers `.g-orb-halo-wrap` and `.g-orb-mark-wrap` exist purely
-   so CSS can animate their `transform` without overwriting the inner
-   `<g class="g-orb-mark" transform="translate-scale-translate">` that
-   positions the brand mark inside the 128×128 viewBox. */
-.nc-empty-orb .g-orb-halo-wrap {
-  transform-origin: 64px 64px;
-  animation: nc-orb-halo 5s var(--ease-loop) infinite;
-}
-.nc-empty-orb .g-orb-mark-wrap {
-  transform-origin: 64px 64px;
-  animation: nc-orb-mark 4s var(--ease-loop) infinite;
-}
-@keyframes nc-orb-halo {
-  0%, 100% { transform: scale(1);    opacity: 0.82; }
-  50%      { transform: scale(1.08); opacity: 1; }
-}
-@keyframes nc-orb-mark {
-  0%, 100% { transform: scale(1);     }
-  50%      { transform: scale(1.025); }
-}
 /* Glossa wordmark — auto-cycling purple gradient. Three stops cycle through
    the violet → magenta → indigo arc; background-clip:text projects it onto
    the glyphs. Slow (8s) so it reads as ambient, not flashy. */
@@ -2819,89 +2787,6 @@ details[open] > .nc-selection-echo-summary::before { transform: rotate(90deg); }
   0%   { background-position:  220% 0; }
   100% { background-position: -220% 0; }
 }
-.nc-example-chips {
-  display: flex; flex-direction: column; gap: 6px;
-  margin-top: 4px;
-}
-/* Glass suggestion tiles. Stagger entrance via inline --g-stagger:
-   each tile fades up + scales from 0.97 → 1 with its own delay.
-   Aurora highlight ring appears only on hover via the ::after layer,
-   so the rest state stays calm and the hover state has clear feedback. */
-.nc-example-chip {
-  position: relative;
-  padding: 9px 12px;
-  background: var(--glass-bg-tile);
-  backdrop-filter: var(--glass-blur-tile);
-  -webkit-backdrop-filter: var(--glass-blur-tile);
-  border: 1px solid var(--nc-border);
-  border-radius: var(--g-radius-md);
-  cursor: pointer;
-  font-size: var(--g-text-md);
-  text-align: left;
-  transition:
-    background var(--dur-fast) var(--ease-out-quart),
-    border-color var(--dur-fast) var(--ease-out-quart),
-    transform var(--dur-fast) var(--ease-spring),
-    box-shadow var(--dur-fast) var(--ease-out-quart);
-  color: var(--text-normal);
-  display: flex; align-items: center; gap: 10px;
-  opacity: 0;
-  transform: translateY(6px) scale(0.97);
-  animation: nc-tile-in var(--dur-normal) var(--ease-out-expo) forwards;
-  animation-delay: var(--g-stagger, 0ms);
-}
-@keyframes nc-tile-in {
-  to { opacity: 1; transform: translateY(0) scale(1); }
-}
-.nc-example-chip:hover {
-  background: var(--glass-bg-hover);
-  border-color: transparent;
-  transform: translateY(-2px) scale(1.01);
-  box-shadow: var(--aurora-lift),
-              0 0 0 1px var(--aurora-tint-22),
-              0 0 18px var(--aurora-tint-14);
-}
-.nc-example-chip:active {
-  transform: translateY(0) scale(0.99);
-  transition-duration: 80ms;
-}
-.nc-example-chip-cmd {
-  font-family: var(--font-monospace);
-  font-size: var(--g-text-sm);
-  font-weight: 600;
-  flex-shrink: 0;
-  /* Cmd glyph painted with the aurora gradient — anchors the brand
-     identity at every tile, complementing the orb above. */
-  background: var(--aurora-gradient);
-  background-size: 200% 100%;
-  -webkit-background-clip: text;
-          background-clip: text;
-  -webkit-text-fill-color: transparent;
-  color: transparent;
-}
-.nc-example-chip-text {
-  flex: 1; min-width: 0;
-  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
-}
-.nc-example-chip-arrow {
-  width: 14px; height: 14px;
-  display: inline-flex; align-items: center; justify-content: center;
-  color: var(--text-faint);
-  opacity: 0;
-  transform: translateX(-3px);
-  transition:
-    opacity var(--dur-fast) var(--ease-out-quart),
-    transform var(--dur-fast) var(--ease-spring),
-    color var(--dur-micro) linear;
-  flex-shrink: 0;
-}
-.nc-example-chip-arrow svg { width: 12px; height: 12px; }
-.nc-example-chip:hover .nc-example-chip-arrow {
-  opacity: 1;
-  transform: translateX(0);
-  color: var(--aurora-violet);
-}
-
 /* ============================================================
    Input area — Cursor-composer feel: subtle border, focus glow,
    compact context bar above
@@ -3790,72 +3675,6 @@ button.nc-edit-summary-undo:hover { color: var(--text-normal); background: var(-
 .nc-popup > .nc-popup-section:first-child { padding-top: 4px; }
 
 /* ============================================================
-   Aurora cost line (v0.4)
-   ------------------------------------------------------------
-   Snaps flush against the composer's bottom margin and reads as
-   one continuous "context budget + spend" caption. The bar fill
-   uses the aurora gradient; warn/danger states slide warm. The
-   labels themselves are 10px caption-grade so the visual focus
-   stays on the gradient line.
-   ============================================================ */
-.nc-cost-bar {
-  font-size: 10px;
-  color: var(--nc-muted);
-  padding: 2px 14px 8px;
-  margin-top: -4px;          /* visually merge with composer base */
-  display: flex; gap: 8px; align-items: center;
-  border-top: 0;
-  font-variant-numeric: tabular-nums;
-}
-.nc-cost-bar .nc-cost-active { margin-left: auto; color: var(--text-normal); font-weight: 500; }
-.nc-budget-bar {
-  flex: 1; max-width: 220px;
-  height: 3px;
-  background: rgba(125, 125, 145, 0.16);
-  border-radius: 2px;
-  overflow: hidden;
-  position: relative;
-}
-.theme-dark .nc-budget-bar { background: rgba(255, 255, 255, 0.10); }
-.nc-budget-fill {
-  height: 100%;
-  background: var(--aurora-gradient);
-  background-size: 220% 100%;
-  transition: width var(--dur-normal) var(--ease-out-quart),
-              left var(--dur-normal) var(--ease-out-quart),
-              background var(--dur-fast) var(--ease-out-quart);
-  position: absolute;
-  top: 0;
-  left: 0;
-  border-radius: inherit;
-}
-.nc-budget-fill.nc-budget-ctx     { opacity: 1; }
-.nc-budget-fill.nc-budget-history {
-  background: linear-gradient(90deg,
-    var(--text-muted) 0%,
-    var(--aurora-indigo) 100%);
-  opacity: 0.55;
-}
-/* Warm shift for over-budget. Replacing the aurora gradient with a
-   coral→amber one so the danger state reads loud without changing
-   the bar geometry. */
-.nc-budget-bar.warn .nc-budget-fill {
-  background: linear-gradient(90deg, #f59e0b 0%, #f97316 100%);
-}
-.nc-budget-bar.danger .nc-budget-fill {
-  background: linear-gradient(90deg, #f97316 0%, #ef4444 100%);
-}
-.nc-budget-hard-cap {
-  position: absolute;
-  top: -2px; bottom: -2px;
-  width: 1px;
-  background: var(--text-faint);
-  opacity: 0.55;
-}
-.nc-budget-label { color: var(--nc-muted); }
-.nc-budget-label.over { color: #ef4444; font-weight: 600; }
-
-/* ============================================================
    Modal — Add Endpoint
    ============================================================ */
 .modal.nc-add-modal {
@@ -4032,12 +3851,6 @@ button.nc-edit-summary-undo:hover { color: var(--text-normal); background: var(-
 /* ============================================================
    Settings — endpoint cards
    ============================================================ */
-.nc-settings-tabs {
-  display: flex; flex-wrap: wrap; gap: 4px;
-  margin: 14px 0 18px;
-  border-bottom: 1px solid var(--background-modifier-border);
-  padding-bottom: 6px;
-}
 .nc-settings-tab {
   padding: 6px 12px;
   font-size: 12px;
@@ -4068,7 +3881,7 @@ button.nc-edit-summary-undo:hover { color: var(--text-normal); background: var(-
   font-weight: 600;
   font-size: 13px;
 }
-.nc-endpoint-card-header .nc-endpoint-kind-badge {
+.nc-endpoint-kind-badge {
   font-size: 9px;
   padding: 2px 7px;
   background: var(--background-modifier-hover);
@@ -4077,7 +3890,8 @@ button.nc-edit-summary-undo:hover { color: var(--text-normal); background: var(-
   font-weight: 500;
   letter-spacing: 0.4px;
   text-transform: uppercase;
-  margin-left: 8px;
+  margin-inline-start: auto;
+  flex: none;
 }
 .nc-endpoint-card-header > div { display: flex; align-items: center; }
 .nc-endpoint-card .setting-item:last-child { border-bottom: none; }
@@ -4820,8 +4634,7 @@ button.nc-edit-summary-undo:hover { color: var(--text-normal); background: var(-
   text-shadow: none;
 }
 
-.nc-token-badge,
-.nc-cost-bar {
+.nc-token-badge {
   color: var(--glossa-muted);
 }
 
@@ -5042,15 +4855,6 @@ button.nc-edit-summary-undo:hover { color: var(--text-normal); background: var(-
   color: var(--glossa-muted);
 }
 
-.nc-empty-icon {
-  margin-bottom: 12px;
-}
-
-.nc-empty-orb .g-orb-halo-wrap {
-  opacity: 0.62;
-  animation-duration: 7s;
-}
-
 .nc-empty-title {
   background: linear-gradient(90deg, var(--glossa-accent), var(--glossa-accent-2), var(--glossa-success));
   background-size: 160% 100%;
@@ -5058,35 +4862,6 @@ button.nc-edit-summary-undo:hover { color: var(--text-normal); background: var(-
           background-clip: text;
   -webkit-text-fill-color: transparent;
   animation-duration: 14s;
-}
-
-.nc-example-chip {
-  padding: 8px 11px;
-  background: var(--glossa-surface-2);
-  border: 1px solid var(--glossa-line-soft);
-  border-radius: 8px;
-  box-shadow: none;
-}
-
-.nc-example-chip:hover {
-  background: var(--glossa-surface-3);
-  border-color: var(--glossa-line);
-  transform: translateY(-1px);
-  box-shadow: var(--glossa-shadow-soft);
-}
-
-.nc-example-chip-cmd {
-  background: none;
-  -webkit-text-fill-color: currentColor;
-  color: var(--glossa-accent);
-}
-
-.nc-example-chip-text {
-  color: var(--text-muted);
-}
-
-.nc-example-chip:hover .nc-example-chip-arrow {
-  color: var(--glossa-accent);
 }
 
 .nc-input-wrap {
@@ -5309,35 +5084,6 @@ button.nc-edit-summary-undo:hover { color: var(--text-normal); background: var(-
   box-shadow: var(--glossa-shadow-raised);
 }
 
-.nc-cost-bar {
-  padding: 2px 14px 8px;
-}
-
-.nc-budget-bar {
-  height: 3px;
-  background: color-mix(in srgb, var(--text-faint) 20%, transparent);
-}
-
-.nc-budget-fill {
-  background: linear-gradient(90deg, var(--glossa-accent), var(--glossa-accent-2));
-}
-
-.nc-budget-fill.nc-budget-history {
-  background: color-mix(in srgb, var(--text-muted) 58%, transparent);
-}
-
-.nc-budget-bar.warn .nc-budget-fill {
-  background: linear-gradient(90deg, var(--glossa-warn), #d89032);
-}
-
-.nc-budget-bar.danger .nc-budget-fill {
-  background: linear-gradient(90deg, var(--glossa-warn), var(--glossa-danger));
-}
-
-.nc-budget-label.over {
-  color: var(--glossa-danger);
-}
-
 .nc-plan-board {
   background: color-mix(in srgb, var(--glossa-surface-2) 68%, var(--glossa-surface-1));
   border-bottom: 1px solid var(--glossa-line-soft);
@@ -5530,15 +5276,10 @@ button.nc-edit-summary-undo:hover { color: var(--text-normal); background: var(-
 }
 
 .nc-kind-card .nc-kind-title-badge,
-.nc-endpoint-card-header .nc-endpoint-kind-badge {
+.nc-endpoint-kind-badge {
   background: color-mix(in srgb, var(--text-muted) 10%, transparent);
   color: var(--glossa-muted);
   border-radius: 999px;
-}
-
-.nc-settings-tabs {
-  gap: 2px;
-  border-bottom-color: var(--glossa-line-soft);
 }
 
 .nc-settings-tab {
@@ -6099,23 +5840,8 @@ button.nc-edit-summary-undo:hover { color: var(--text-normal); background: var(-
   text-shadow: none;
 }
 
-.nc-token-badge,
-.nc-cost-bar,
-.nc-budget-label {
+.nc-token-badge {
   color: var(--glossa-muted);
-}
-
-.nc-budget-bar {
-  height: 3px;
-  background: color-mix(in srgb, var(--glossa-faint) 22%, transparent);
-}
-
-.nc-budget-fill {
-  background: var(--glossa-accent);
-}
-
-.nc-budget-fill.nc-budget-history {
-  background: color-mix(in srgb, var(--glossa-faint) 58%, transparent);
 }
 
 .nc-msg {
@@ -6230,15 +5956,6 @@ button.nc-edit-summary-undo:hover { color: var(--text-normal); background: var(-
   color: var(--glossa-muted);
 }
 
-.nc-empty-icon {
-  margin-bottom: 14px;
-}
-
-.nc-empty-orb .g-orb-halo-wrap {
-  opacity: 0.34;
-  animation: none;
-}
-
 .nc-empty-title {
   background: none;
   color: var(--glossa-muted);
@@ -6246,36 +5963,6 @@ button.nc-edit-summary-undo:hover { color: var(--text-normal); background: var(-
   font-weight: 400;
   letter-spacing: 0;
   animation: none;
-}
-
-.nc-example-chips {
-  gap: 8px;
-}
-
-.nc-example-chip {
-  min-height: 38px;
-  padding: 8px 12px;
-  background: var(--glossa-surface-2);
-  border: 1px solid var(--glossa-line-soft);
-  border-radius: 12px;
-  box-shadow: none;
-}
-
-.nc-example-chip:hover {
-  background: var(--glossa-hover);
-  border-color: var(--glossa-line);
-  transform: none;
-  box-shadow: none;
-}
-
-.nc-example-chip-cmd {
-  color: var(--glossa-accent);
-  font-weight: 500;
-}
-
-.nc-example-chip-text {
-  color: var(--glossa-muted);
-  font-weight: 400;
 }
 
 .nc-input-wrap {
@@ -6591,17 +6278,12 @@ button.nc-edit-summary-undo:hover { color: var(--text-normal); background: var(-
 }
 
 .nc-kind-card .nc-kind-title-badge,
-.nc-endpoint-card-header .nc-endpoint-kind-badge,
+.nc-endpoint-kind-badge,
 .nc-mcp-cat,
 .nc-mcp-cat-ext {
   background: var(--glossa-surface-3);
   color: var(--glossa-muted);
   border-radius: 999px;
-}
-
-.nc-settings-tabs {
-  gap: 4px;
-  border-bottom-color: var(--glossa-line-soft);
 }
 
 .nc-settings-tab {
@@ -6664,43 +6346,35 @@ button.nc-edit-summary-undo:hover { color: var(--text-normal); background: var(-
   --glossa-active-border: color-mix(in srgb, var(--glossa-accent) 22%, transparent);
 }
 
-.nc-msg.assistant .nc-msg-role,
-.nc-msg.assistant:not(.streaming) > .nc-msg-role .nc-role-name {
+.nc-msg.assistant .nc-msg-role {
   color: var(--glossa-active-text);
 }
 
-.nc-msg.assistant > .nc-msg-role .nc-role-name {
-  font-size: calc(var(--nc-base-font, 13px) - 1px);
-  font-weight: 600;
-  letter-spacing: 0.1px;
-  text-transform: none;
-  color: color-mix(in srgb, var(--glossa-active-text) 86%, var(--glossa-ink));
-  background: none;
-  -webkit-text-fill-color: currentColor;
-}
-
+/* A small geometric wordmark echoes the orbit's slant without changing prose. */
+.nc-msg.assistant > .nc-msg-role .nc-role-name,
+.nc-msg.assistant:not(.streaming) > .nc-msg-role .nc-role-name,
 .nc-msg.assistant.streaming > .nc-msg-role .nc-role-name {
+  font-family: "Avenir Next", Avenir, Futura, "Century Gothic", "Trebuchet MS", sans-serif;
+  font-size: var(--nc-base-font, 13px);
+  font-style: italic;
+  font-weight: 600;
+  letter-spacing: 0.025em;
+  text-transform: none;
+  color: var(--text-normal);
   background: none;
-  color: color-mix(in srgb, var(--glossa-active-text) 86%, var(--glossa-ink));
   -webkit-text-fill-color: currentColor;
   animation: none;
 }
 
-.nc-msg-role .nc-role-icon svg,
-.nc-empty-orb svg {
-  filter: saturate(0.72) contrast(0.96);
-}
-
 .nc-empty-title {
-  margin-top: 2px;
-  margin-bottom: 26px;
+  margin: 0;
   color: color-mix(in srgb, var(--glossa-ink) 92%, #243b5a);
   font-family: "Edwardian Script ITC", "Snell Roundhand", "Apple Chancery", "Segoe Script", "Brush Script MT", cursive;
-  font-size: 52px;
+  font-size: clamp(26px, 20cqi, 32px);
   font-style: normal;
   font-weight: 400;
   letter-spacing: 0;
-  line-height: 0.88;
+  line-height: 1.15;
   background:
     linear-gradient(
       108deg,
@@ -6723,44 +6397,64 @@ button.nc-edit-summary-undo:hover { color: var(--text-normal); background: var(-
 }
 
 .nc-empty {
-  width: min(360px, calc(100% - 40px));
+  box-sizing: border-box;
+  width: min(100%, 360px);
   max-width: 360px;
-  align-items: center;
+  padding-inline: min(4%, 16px);
+  container: glossa-start / inline-size;
 }
 
-.nc-empty-icon {
-  margin-bottom: 18px;
+.nc-empty-brand {
+  display: grid;
+  justify-items: center;
+  gap: 2px;
 }
-
-.nc-empty-orb svg {
-  width: 92px;
-  height: 92px;
+.nc-empty-brand > svg {
+  display: block;
+  width: 56px;
+  height: 56px;
 }
 
 .nc-example-chips {
-  width: min(100%, 330px);
-  gap: 7px;
-  margin-top: 0;
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 32px));
+  justify-content: center;
+  gap: 6px;
+  margin-block-start: 14px;
 }
-
-.nc-example-chip {
+.glossa-view button.nc-example-chip {
+  display: grid;
+  place-items: center;
+  box-sizing: border-box;
   width: 100%;
-  min-height: 34px;
-  padding: 6px 13px;
-  border-radius: 12px;
-  font-size: var(--nc-base-font, 13px);
-  gap: 10px;
+  min-width: 0;
+  height: auto;
+  aspect-ratio: 1;
+  padding: 0;
+  border: 1px solid var(--background-modifier-border);
+  border-radius: 8px;
+  box-shadow: none;
+  background: var(--background-primary);
+  color: var(--text-muted);
+  cursor: pointer;
 }
-
-.nc-example-chip-cmd {
-  min-width: 78px;
-  font-size: calc(var(--nc-base-font, 13px) - 2px);
-  font-weight: 600;
+.nc-empty.has-selection .nc-example-chip[data-scope="note"],
+.nc-empty:not(.has-selection) .nc-example-chip[data-scope="selection"] { display: none; }
+.nc-shortcut-glyph {
+  display: inline-flex;
 }
+.nc-shortcut-glyph svg { width: 16px; height: 16px; stroke-width: 1.8; }
 
-.nc-example-chip-text {
-  font-size: var(--nc-base-font, 13px);
-  color: var(--glossa-muted);
+.glossa-view button.nc-example-chip:is(:hover, :focus-visible) {
+  background: var(--background-modifier-hover);
+  color: var(--glossa-accent);
+}
+.glossa-view button.nc-example-chip:focus-visible {
+  outline: 2px solid var(--glossa-accent);
+  outline-offset: -3px;
+}
+@container glossa-start (max-width: 135px) {
+  .nc-example-chips { grid-template-columns: repeat(2, minmax(0, 32px)); }
 }
 
 .theme-dark .nc-empty-title {
@@ -6786,7 +6480,6 @@ button.nc-edit-summary-undo:hover { color: var(--text-normal); background: var(-
   to   { background-position: 100% 50%; }
 }
 
-.nc-example-chip-cmd,
 .nc-selection-preview-source,
 .theme-dark .nc-selection-preview-source,
 .nc-pill.pinned .nc-pill-icon,
@@ -6927,27 +6620,21 @@ button.nc-edit-summary-undo:hover { color: var(--text-normal); background: var(-
   border-color: var(--glossa-danger);
 }
 
-.nc-budget-fill {
-  background: var(--glossa-active-text);
-}
-
-.nc-budget-fill.nc-budget-history {
-  background: color-mix(in srgb, var(--glossa-icon) 56%, transparent);
-}
-
-.nc-budget-bar.warn .nc-budget-fill {
-  background: var(--glossa-warn);
-}
-
-.nc-budget-bar.danger .nc-budget-fill {
-  background: var(--glossa-danger);
-}
-
 /* Settings simplification pass */
 .nc-settings-definition-root.setting-item {
   display: block;
   padding: 0;
   border: 0;
+}
+
+/* Obsidian scrolls the tab itself. Newer hosts wrap the plugin in a setting group. */
+.vertical-tab-content.nc-settings-scrollport {
+  padding-block-start: 0;
+  scroll-padding-block-start: calc(3rem + var(--size-4-3));
+}
+
+.setting-group .setting-item.nc-settings-definition-root {
+  padding-block-start: 0;
 }
 
 .nc-settings {
@@ -6985,19 +6672,6 @@ button.nc-edit-summary-undo:hover { color: var(--text-normal); background: var(-
   font-size: 11.5px;
   line-height: 1.45;
   color: var(--glossa-muted);
-}
-
-.nc-settings-tabs {
-  position: sticky;
-  top: 0;
-  z-index: 2;
-  margin: 10px 0 14px;
-  padding: 4px;
-  background: color-mix(in srgb, var(--glossa-surface-1) 92%, transparent);
-  border: 1px solid var(--glossa-line-soft);
-  border-radius: 12px;
-  backdrop-filter: blur(8px);
-  -webkit-backdrop-filter: blur(8px);
 }
 
 .nc-settings-tab {
@@ -7044,7 +6718,8 @@ button.nc-edit-summary-undo:hover { color: var(--text-normal); background: var(-
   flex: 0 0 auto;
 }
 
-.nc-settings-group[open] > .nc-settings-group-summary::before {
+.nc-settings-group[open] > .nc-settings-group-summary::before,
+.nc-endpoint-disclosure[open] > .nc-settings-group-summary::before {
   transform: rotate(90deg);
 }
 
@@ -7092,6 +6767,40 @@ button.nc-edit-summary-undo:hover { color: var(--text-normal); background: var(-
   margin-top: 10px;
 }
 
+.nc-settings .nc-endpoint-disclosure {
+  padding: 0;
+  margin-block: 0 6px;
+}
+.nc-settings .nc-endpoint-disclosure + .nc-endpoint-disclosure {
+  margin-top: 0;
+}
+.nc-endpoint-disclosure > summary {
+  border-radius: inherit;
+}
+.nc-endpoint-disclosure > summary:focus-visible {
+  outline: 2px solid var(--interactive-accent);
+  outline-offset: -2px;
+}
+.nc-endpoint-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.nc-endpoint-content {
+  padding: 10px 12px 12px;
+  border-top: 1px solid var(--glossa-line-soft);
+}
+.nc-endpoint-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.nc-endpoint-actions .mod-warning { margin-inline-start: auto; }
+.nc-endpoint-actions .nc-endpoint-test-btn { margin: 0; }
+.nc-endpoint-actions .nc-endpoint-test-status:empty { display: none; }
+
 .nc-settings .nc-settings-plain-card {
   padding: 0;
   border: 0;
@@ -7117,12 +6826,12 @@ button.nc-edit-summary-undo:hover { color: var(--text-normal); background: var(-
   border-bottom: none;
 }
 
-.nc-settings .nc-endpoint-card > .nc-settings-group {
+.nc-settings .nc-endpoint-content > .nc-settings-group {
   margin: 10px 0 0;
   background: var(--glossa-surface-2);
 }
 
-.nc-settings .nc-endpoint-card > .nc-settings-group .nc-settings-group-body {
+.nc-settings .nc-endpoint-content > .nc-settings-group .nc-settings-group-body {
   background: var(--glossa-surface-1);
 }
 
@@ -7157,7 +6866,8 @@ button.nc-edit-summary-undo:hover { color: var(--text-normal); background: var(-
 }
 
 .nc-settings-header {
-  padding: 2px 0 16px;
+  padding: 14px 0 16px;
+  margin-block-end: 14px;
   border-bottom: 1px solid var(--glossa-line-soft);
 }
 
@@ -7262,16 +6972,18 @@ button.nc-edit-summary-undo:hover { color: var(--text-normal); background: var(-
 }
 
 .nc-settings-tabs {
+  position: sticky;
   top: 0;
+  z-index: 2;
   display: grid;
-  grid-template-columns: repeat(5, minmax(0, 1fr));
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(max-content, 1fr);
   gap: 3px;
-  margin: 12px 0 15px;
-  padding: 3px;
-  overflow: visible;
-  border: 1px solid var(--glossa-line-soft);
-  border-radius: 8px;
-  background: color-mix(in srgb, var(--glossa-surface-1) 96%, transparent);
+  padding: 5px 0;
+  overflow-x: auto;
+  scrollbar-width: thin;
+  border-bottom: 1px solid var(--glossa-line-soft);
+  background-color: var(--background-primary);
 }
 
 .nc-settings-tab {
@@ -7783,14 +7495,6 @@ button.nc-aligned-select[aria-expanded="true"] .nc-aligned-select-chevron {
     align-items: flex-start;
   }
 
-  .nc-settings-tabs {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-
-  .nc-settings-tab:last-child {
-    grid-column: 1 / -1;
-  }
-
   .nc-capability-stats {
     min-width: 0;
     border-left: 0;
@@ -7814,46 +7518,7 @@ button.nc-aligned-select[aria-expanded="true"] .nc-aligned-select-chevron {
   }
 }
 
-/* Obsidian ribbon should look native: monochrome, no blue active tint. */
-.workspace-ribbon .clickable-icon.glossa-ribbon-icon,
-.workspace-ribbon .clickable-icon.glossa-ribbon-icon:hover,
-.workspace-ribbon .clickable-icon.glossa-ribbon-icon.is-active,
-.workspace-ribbon .clickable-icon.glossa-ribbon-icon[aria-pressed="true"] {
-  color: color-mix(in srgb, var(--text-muted) 88%, var(--text-normal));
-}
-
-.theme-dark .workspace-ribbon .clickable-icon.glossa-ribbon-icon,
-.theme-dark .workspace-ribbon .clickable-icon.glossa-ribbon-icon:hover,
-.theme-dark .workspace-ribbon .clickable-icon.glossa-ribbon-icon.is-active,
-.theme-dark .workspace-ribbon .clickable-icon.glossa-ribbon-icon[aria-pressed="true"] {
-  color: color-mix(in srgb, var(--text-muted) 82%, var(--text-normal));
-}
-
-.workspace-ribbon .clickable-icon.glossa-ribbon-icon svg {
-  color: currentColor;
-  stroke: currentColor;
-}
-
-.workspace-tab-header[data-type="glossa-view"] .workspace-tab-header-inner-icon,
-.workspace-tab-header[aria-label*="Glossa"] .workspace-tab-header-inner-icon,
-.workspace-tab-header[title*="Glossa"] .workspace-tab-header-inner-icon,
-.workspace-tab-header .workspace-tab-header-inner-icon svg[class*="glossa"] {
-  color: color-mix(in srgb, var(--text-muted) 88%, var(--text-normal));
-}
-
-.workspace-tab-header[data-type="glossa-view"] .workspace-tab-header-inner-icon svg,
-.workspace-tab-header[aria-label*="Glossa"] .workspace-tab-header-inner-icon svg,
-.workspace-tab-header[title*="Glossa"] .workspace-tab-header-inner-icon svg,
-.workspace-tab-header .workspace-tab-header-inner-icon svg[class*="glossa"] {
-  stroke: currentColor;
-}
-
-.theme-dark .workspace-tab-header[data-type="glossa-view"] .workspace-tab-header-inner-icon,
-.theme-dark .workspace-tab-header[aria-label*="Glossa"] .workspace-tab-header-inner-icon,
-.theme-dark .workspace-tab-header[title*="Glossa"] .workspace-tab-header-inner-icon,
-.theme-dark .workspace-tab-header .workspace-tab-header-inner-icon svg[class*="glossa"] {
-  color: color-mix(in srgb, var(--text-muted) 82%, var(--text-normal));
-}
+/* Ribbon and tab icons inherit Obsidian's native size, color and hover states. */
 
 .nc-empty-title {
   color: color-mix(in srgb, var(--glossa-ink) 92%, #243b5a);
@@ -8339,8 +8004,6 @@ button.nc-aligned-select[aria-expanded="true"] .nc-aligned-select-chevron {
 .glossa-view .nc-input-footer .nc-model-chip { min-width: 0; max-width: 160px; }
 .glossa-view.has-task .nc-empty { min-height: 0; padding-block: 20px; }
 .glossa-view.has-task .nc-example-chips { display: none; }
-.glossa-view.has-task .nc-empty-orb svg { width: 54px; height: 54px; }
-.glossa-view.has-task .nc-empty-title { font-size: 36px; }
 @media (prefers-reduced-motion: reduce) {
   .glossa-view *, .nc-history-pop * { scroll-behavior: auto; }
 }
@@ -8360,7 +8023,7 @@ button.nc-aligned-select[aria-expanded="true"] .nc-aligned-select-chevron {
 
 /* Runtime/model selection and compact file references share one composer row. */
 .glossa-view .nc-composer-context-row { display: flex; align-items: center; gap: 6px; min-width: 0; }
-.glossa-view .nc-runtime-bar { display: grid; grid-template-columns: 54px minmax(50px, .8fr) minmax(64px, 1.2fr); align-items: center; flex: 1 1 288px; min-width: 0; max-width: 288px; margin-inline-start: auto; height: 28px; border: 1px solid var(--background-modifier-border); border-radius: 7px; overflow: hidden; }
+.glossa-view .nc-runtime-bar { display: grid; grid-template-columns: 29px 31px minmax(0, 1fr); align-items: center; flex: 0 1 auto; min-width: 0; max-width: min(242px, 100%); margin-inline-start: auto; height: 28px; border: 1px solid var(--background-modifier-border); border-radius: 7px; overflow: hidden; }
 .glossa-view .nc-runtime-choice { display: flex; flex: 1; min-width: 0; border-inline-start: 1px solid var(--background-modifier-border); }
 .glossa-view .nc-runtime-bar .nc-runtime-button { flex: 0 0 auto; }
 .glossa-view .nc-runtime-choice > button { flex: 1; justify-content: flex-start; min-width: 0; max-width: 100%; }
@@ -8384,8 +8047,10 @@ button.nc-aligned-select[aria-expanded="true"] .nc-aligned-select-chevron {
 .theme-dark .nc-cli-brand { color: #fff; }
 .glossa-view .nc-cli-catalog-status { margin-inline-start: auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-muted); font-size: 10px; }
 .glossa-view .nc-cli-catalog-status:empty { display: none; }
-.glossa-view .nc-runtime-bar .nc-runtime-glyph { display: none; }
-.glossa-view .nc-runtime-bar .nc-cli-brand, .glossa-view .nc-runtime-bar .nc-cli-brand svg { width: 13px; height: 13px; flex-basis: 13px; }
+.glossa-view .nc-runtime-bar .nc-runtime-button,
+.glossa-view .nc-runtime-bar .nc-provider-choice > button { justify-content: center; padding: 0; }
+.glossa-view .nc-model-choice { min-width: 56px; }
+.glossa-view .nc-runtime-bar .nc-cli-brand, .glossa-view .nc-runtime-bar .nc-cli-brand svg { width: 16px; height: 16px; flex-basis: 16px; }
 .nc-popup-trailing-check { margin-inline-start: auto; color: var(--interactive-accent); }
 .nc-popup-positioning { visibility: hidden; }
 .nc-cli-logo-openai { color: #111; }
@@ -8497,81 +8162,170 @@ button.nc-aligned-select[aria-expanded="true"] .nc-aligned-select-chevron {
 .glossa-view .nc-subtask-output { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 150px; overflow: auto; font: inherit; background: var(--background-secondary); padding: 8px; border-radius: 6px; }
 
 /* A separate native leaf keeps temporary discussion out of the narrow main transcript.
-   Only the question box stays on screen; save, clear and the model live in the window's title bar. */
-.nc-temporary-chat { display: flex; flex-direction: column; height: 100%; min-height: 0; padding: 0; color: var(--text-normal); background: var(--background-primary);
-  /* Tokens the shared .nc-msg-body and code-toolbar rules read. */
-  --nc-bg-hard: var(--background-primary); --nc-bg-soft: var(--background-secondary); --nc-bg-soft-hover: var(--background-modifier-hover); --nc-border: var(--background-modifier-border); --nc-radius-sm: 8px; --nc-muted: var(--text-muted);
-  --nc-side-accent: var(--glossa-active-text, var(--interactive-accent)); }
-.nc-temporary-chat button { font-size: 12px; }
-.nc-temporary-chat .nc-side-messages { flex: 1 1 0; min-height: 0; overflow: auto; overscroll-behavior: contain; scrollbar-gutter: stable; padding: 12px 16px 4px; }
-.nc-temporary-chat .nc-side-empty { display: flex; align-items: center; justify-content: center; height: 100%; min-height: 120px; padding: 16px; text-align: center; color: var(--text-faint); font-size: 13px; line-height: 1.6; }
+   It is the main chat trimmed down: the same .glossa-view root, messages, reasoning card
+   and composer, so it reads the same. Only quotes and a few notes are its own. */
+.nc-temporary-chat .nc-side-empty { flex: 1; display: flex; align-items: center; justify-content: center; min-height: 120px; padding: 16px; text-align: center; color: var(--text-faint); font-size: var(--nc-font-sm, 12px); line-height: 1.6; }
 .nc-temporary-chat .nc-side-empty[hidden] { display: none; }
 .nc-temporary-chat .nc-side-empty p { max-width: 320px; margin: 0; }
 .nc-temporary-chat .nc-side-ended { display: flex; flex-direction: column; align-items: center; gap: 12px; max-width: 340px; margin: auto; padding: 24px; text-align: center; color: var(--text-muted); line-height: 1.7; }
 .nc-temporary-chat .nc-side-ended p { margin: 0; }
-.nc-temporary-chat .nc-side-message { padding: 4px 0; overflow-wrap: anywhere; }
-.nc-temporary-chat .nc-side-message.user { display: flex; flex-direction: column; align-items: flex-end; gap: 4px; margin: 14px 0 8px; }
-.nc-temporary-chat .nc-side-message.user > * { max-width: 85%; }
-.nc-temporary-chat .nc-side-message.user:first-of-type { margin-top: 4px; }
-.nc-temporary-chat .nc-side-message.user > .nc-side-body { padding: 8px 12px; border-radius: 14px; background: var(--glossa-user-bg, var(--background-secondary)); }
-.nc-temporary-chat .nc-side-body { font-size: 14px; line-height: 1.7; user-select: text; }
-.nc-temporary-chat .nc-side-body.is-plain { white-space: pre-wrap; }
-.nc-temporary-chat .nc-side-body > :first-child { margin-top: 0; }
-.nc-temporary-chat .nc-side-body > :last-child { margin-bottom: 0; }
-.nc-temporary-chat .nc-side-body pre, .nc-temporary-chat .nc-side-body table { max-width: 100%; overflow: auto; }
-.nc-temporary-chat .nc-msg-body pre > button:not(.nc-code-action), .nc-temporary-chat .nc-msg-body pre .copy-code-button:not(.nc-code-action) { display: none; }
-.nc-temporary-chat .nc-code-actions .copy-code-button.nc-code-action { position: static; inset: auto; opacity: 1; box-shadow: none; }
-.nc-temporary-chat .nc-side-reasoning { margin-bottom: 6px; font-size: 12px; color: var(--text-faint); }
-.nc-temporary-chat .nc-side-reasoning[hidden] { display: none; }
-.nc-temporary-chat .nc-side-reasoning summary { width: fit-content; cursor: pointer; }
-.nc-temporary-chat .nc-side-reasoning summary:hover { color: var(--text-muted); }
-.nc-temporary-chat .nc-side-reasoning-body { margin-top: 6px; max-height: 240px; overflow: auto; white-space: pre-wrap; padding: 2px 10px; border-left: 2px solid var(--background-modifier-border); color: var(--text-muted); }
-.nc-temporary-chat .nc-side-message-footer { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; min-height: 26px; margin-top: 2px; font-size: 12px; color: var(--text-faint); }
-.nc-temporary-chat .nc-side-note.is-error { flex-basis: 100%; color: var(--text-error); }
-.nc-temporary-chat .nc-side-retry { height: 24px; padding: 0 10px; border: 1px solid var(--background-modifier-border); border-radius: 6px; background: transparent; box-shadow: none; color: var(--text-normal); cursor: pointer; }
-.nc-temporary-chat .nc-side-retry:hover { background: var(--background-modifier-hover); }
-/* Earlier answers show their actions on hover; the latest keeps them in view. */
-.nc-temporary-chat .nc-side-actions { display: flex; align-items: center; gap: 2px; margin-left: -6px; opacity: 0; transition: opacity 0.12s ease; }
-.nc-temporary-chat .nc-side-note + .nc-side-actions { margin-left: 0; }
-.nc-temporary-chat .nc-side-message:hover .nc-side-actions, .nc-temporary-chat .nc-side-message:focus-within .nc-side-actions, .nc-temporary-chat .nc-side-message.is-last .nc-side-actions { opacity: 1; }
-@media (hover: none) { .nc-temporary-chat .nc-side-actions { opacity: 1; } }
-.nc-temporary-chat .nc-side-icon { display: inline-flex; align-items: center; justify-content: center; width: 26px; height: 26px; padding: 0; border: 0; border-radius: 6px; background: transparent; box-shadow: none; color: var(--text-muted); cursor: pointer; }
-.nc-temporary-chat .nc-side-icon:hover { background: var(--background-modifier-hover); color: var(--text-normal); }
-.nc-temporary-chat .nc-side-icon svg { width: 14px; height: 14px; }
-.nc-temporary-chat .nc-side-model-name { margin-left: 4px; max-width: 200px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11px; color: var(--text-faint); }
-.nc-temporary-chat .nc-side-omitted { display: flex; align-items: center; gap: 10px; margin: 10px 0; font-size: 11px; color: var(--text-faint); }
-.nc-temporary-chat .nc-side-omitted::before, .nc-temporary-chat .nc-side-omitted::after { content: ''; flex: 1; border-top: 1px dashed var(--background-modifier-border); }
+.nc-temporary-chat .nc-side-plain { white-space: pre-wrap; overflow-wrap: anywhere; }
 /* A quote is one quiet line under an accent rule; a click shows all of it. */
-.nc-temporary-chat .nc-side-quote { padding: 1px 0 1px 9px; border-left: 2px solid color-mix(in srgb, var(--nc-side-accent) 60%, transparent); color: var(--text-muted); font-size: 12px; line-height: 1.55; cursor: pointer; }
+.nc-temporary-chat .nc-side-quote { padding: 1px 0 1px 9px; border-left: 2px solid color-mix(in srgb, var(--glossa-accent, var(--interactive-accent)) 55%, transparent); color: var(--text-muted); font-size: var(--nc-font-sm, 12px); line-height: 1.55; cursor: pointer; }
 .nc-temporary-chat .nc-side-quote:hover { color: var(--text-normal); }
 .nc-temporary-chat .nc-side-quote:focus-visible { outline: 2px solid var(--background-modifier-border-focus); outline-offset: 2px; border-radius: 2px; }
-.nc-temporary-chat .nc-side-quote-text { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; white-space: pre-wrap; overflow-wrap: anywhere; }
+.nc-temporary-chat .nc-msg.user > .nc-side-quote { margin-bottom: 6px; }
+.nc-temporary-chat .nc-side-quote-text { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; }
 .nc-temporary-chat .nc-side-pending .nc-side-quote-text { -webkit-line-clamp: 1; }
 .nc-temporary-chat .nc-side-quote.is-expanded { color: var(--text-normal); cursor: auto; }
-.nc-temporary-chat .nc-side-quote.is-expanded .nc-side-quote-text { display: block; max-height: 240px; overflow: auto; }
-.nc-temporary-chat .nc-side-composer { flex: 0 0 auto; display: flex; flex-direction: column; gap: 6px; margin: 4px 12px 12px; padding: 8px 8px 8px 12px; border: 1px solid var(--glossa-composer-border, var(--background-modifier-border)); border-radius: 14px; background: var(--glossa-composer-bg, var(--background-primary)); box-shadow: var(--glossa-composer-shadow, none); }
-.nc-temporary-chat .nc-side-composer:focus-within { border-color: color-mix(in srgb, var(--interactive-accent) 55%, var(--background-modifier-border)); }
-.nc-temporary-chat .nc-side-notice { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; font-size: 12px; color: var(--text-muted); }
-.nc-temporary-chat .nc-side-notice[hidden] { display: none; }
-.nc-temporary-chat .nc-side-notice span { flex: 1 1 220px; }
-.nc-temporary-chat .nc-side-pending { display: flex; flex-direction: column; gap: 4px; max-height: 124px; overflow: auto; }
+.nc-temporary-chat .nc-side-quote.is-expanded .nc-side-quote-text { display: block; max-height: 240px; overflow: auto; white-space: pre-wrap; }
+.nc-temporary-chat .nc-side-pending { display: flex; flex-direction: column; gap: 4px; max-height: 124px; overflow: auto; padding: 0 2px 0 8px; }
 .nc-temporary-chat .nc-side-pending[hidden] { display: none; }
 .nc-temporary-chat .nc-side-pending-item { display: flex; align-items: flex-start; gap: 4px; }
 .nc-temporary-chat .nc-side-pending-item > .nc-side-quote { flex: 1; min-width: 0; }
-.nc-temporary-chat .nc-side-quote-remove.nc-side-icon { width: 20px; height: 20px; color: var(--text-faint); }
-.nc-temporary-chat .nc-side-quote-remove.nc-side-icon svg { width: 12px; height: 12px; }
-.nc-temporary-chat .nc-side-input-row { display: flex; align-items: flex-end; gap: 8px; }
-.nc-temporary-chat .nc-side-input-row textarea { flex: 1; min-width: 0; min-height: 36px; max-height: 200px; resize: none; padding: 7px 0; border: 0; box-shadow: none; background: transparent; color: var(--text-normal); font: inherit; font-size: 14px; line-height: 1.55; }
-.nc-temporary-chat .nc-side-input-row textarea:focus { box-shadow: none; }
-/* Same quiet send button as the main composer: it fills in once the box has focus. */
-.nc-temporary-chat .nc-side-send { flex: 0 0 auto; display: inline-flex; align-items: center; justify-content: center; width: 32px; height: 32px; margin-bottom: 2px; padding: 0; border: 1px solid var(--glossa-line-soft, var(--background-modifier-border)); border-radius: 999px; background: var(--glossa-surface-3, var(--background-secondary)); box-shadow: none; color: var(--glossa-ink, var(--text-normal)); cursor: pointer; }
-.nc-temporary-chat .nc-side-send svg { width: 14px; height: 14px; }
-.nc-temporary-chat .nc-side-composer:focus-within .nc-side-send:not(:disabled), .nc-temporary-chat .nc-side-send:not(:disabled):hover { background: var(--nc-side-accent); border-color: var(--nc-side-accent); color: #fff; }
-.nc-temporary-chat .nc-side-send:disabled { color: var(--glossa-icon-soft, var(--text-faint)); opacity: 0.72; cursor: default; }
-.nc-temporary-chat .nc-side-send.is-stop { background: color-mix(in srgb, var(--glossa-danger, var(--text-error)) 11%, var(--background-primary)); border-color: color-mix(in srgb, var(--glossa-danger, var(--text-error)) 20%, var(--background-modifier-border)); color: var(--glossa-danger, var(--text-error)); }
-.nc-temporary-chat .nc-side-composer:focus-within .nc-side-send.is-stop, .nc-temporary-chat .nc-side-send.is-stop:hover { background: var(--glossa-danger, var(--text-error)); border-color: var(--glossa-danger, var(--text-error)); color: #fff; }
-@media (max-width: 420px) {
-  .nc-temporary-chat .nc-side-messages { padding: 10px 10px 4px; }
-  .nc-temporary-chat .nc-side-composer { margin: 4px 8px 8px; }
-  .nc-temporary-chat .nc-side-message.user > * { max-width: 92%; }
+.nc-temporary-chat .nc-side-pending-item > .nc-selection-preview-close { align-self: flex-start; margin-top: 1px; }
+.nc-temporary-chat .nc-side-notice { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; padding: 0 8px; font-size: var(--nc-font-sm, 12px); color: var(--text-muted); }
+.nc-temporary-chat .nc-side-notice[hidden] { display: none; }
+.nc-temporary-chat .nc-side-notice span { flex: 1 1 220px; }
+/* Error, stop and output-limit notes stay visible; the footer's icons appear on hover as in the main chat. */
+.nc-temporary-chat .nc-side-status { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; margin-top: 6px; font-size: var(--nc-font-sm, 12px); line-height: 1.5; color: var(--text-muted); }
+.nc-temporary-chat .nc-side-note.is-error { color: var(--text-error); }
+.nc-temporary-chat .nc-side-retry { height: 24px; padding: 0 10px; border: 1px solid var(--background-modifier-border); border-radius: 6px; background: transparent; box-shadow: none; color: var(--text-normal); font-size: var(--nc-font-sm, 12px); cursor: pointer; }
+.nc-temporary-chat .nc-side-retry:hover { background: var(--background-modifier-hover); }
+/* The footer's left slot names the model that answered; a long name stays on one line. */
+.nc-temporary-chat .nc-msg-footer .nc-msg-time { flex-shrink: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.nc-temporary-chat .nc-side-omitted { display: flex; align-items: center; gap: 10px; margin: 4px 8px; font-size: 11px; color: var(--text-faint); }
+.nc-temporary-chat .nc-side-omitted::before, .nc-temporary-chat .nc-side-omitted::after { content: ''; flex: 1; border-top: 1px dashed var(--background-modifier-border); }
+
+.glossa-pdf-picking .page, .glossa-pdf-picking .page * { cursor: crosshair; touch-action: none; }
+.glossa-pdf-region {
+  position: absolute;
+  pointer-events: none;
+  z-index: 10;
+  border: 2px solid var(--interactive-accent);
+  background: color-mix(in srgb, var(--interactive-accent) 16%, transparent);
 }
+.glossa-view button.nc-source-jump {
+  height: auto;
+  padding: 2px 5px;
+  align-self: flex-start;
+  font-size: var(--font-ui-smaller);
+  color: var(--text-accent);
+  box-shadow: none;
+  background: transparent;
+}
+.nc-summary-editor { width: 100%; min-height: min(36vh, 300px); resize: vertical; }
+.glossa-view button.nc-tool-stack-summary { display: block; text-align: start; }
+.glossa-view button.nc-tool-stack-summary, .nc-process-label {
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.nc-msg.nc-folded-live-tools > .nc-turn-activity.tool {
+  display: none;
+}
+
+.nc-project-form, .nc-project-form label { display:flex; flex-direction:column; gap:6px; }
+.nc-project-form { gap:12px; max-height:70vh; overflow:auto; }
+.nc-project-form textarea { min-height:72px; resize:vertical; }
+.nc-project-form details p, .nc-paper-evidence { overflow-wrap:anywhere; white-space:pre-wrap; }
+.nc-paper-evidence { color:var(--text-muted); font-size:var(--font-ui-small); }
+.nc-paper-evidence summary { cursor:pointer; }
+.nc-paper-evidence blockquote { margin:6px 0 12px; padding-inline-start:10px; border-inline-start:2px solid var(--background-modifier-border); color:var(--text-normal); }
+.nc-project-label { font-size:var(--font-ui-smaller); color:var(--text-accent); max-width:9em; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+
+/* Provider marks share a frame across the composer, picker and settings. */
+.nc-api-mark { display: inline-grid; place-items: center; width: 21px; height: 21px; flex: none; border-radius: 5px; color: var(--text-normal); }
+.nc-api-mark svg, .nc-icon-grid svg { width: 16px; height: 16px; display: block; }
+.nc-api-mark-tint { background-color: color-mix(in srgb, currentColor 14%, transparent); }
+.nc-api-mark-outline { box-shadow: inset 0 0 0 1px currentColor; }
+.nc-icon-preview, .nc-icon-field { display: flex; gap: 10px; align-items: center; }
+.nc-icon-preview .nc-api-mark { width: 34px; height: 34px; }
+.nc-icon-preview svg { width: 24px; height: 24px; }
+.nc-icon-grid { display: grid; grid-template-columns: repeat(auto-fill,minmax(34px,1fr)); gap: 5px; margin: 16px 0; }
+.nc-icon-grid button { display: grid; place-items: center; min-height: 32px; padding: 4px; }
+.nc-icon-grid button[aria-pressed="true"] { color: var(--interactive-accent); box-shadow: inset 0 0 0 2px currentColor; }
+.nc-icon-field { justify-content: space-between; margin-block: 8px; }
+.nc-popup.nc-control-popover { box-sizing: border-box; width: min(244px, calc(100vw - 12px)); min-width: 0; padding: 12px 14px; }
+.nc-effort-heading, .nc-effort-scale, .nc-effort-options { display: flex; align-items: center; gap: 8px; }
+.nc-effort-heading { font-size: var(--font-ui-small); }
+.nc-effort-heading strong { color: var(--interactive-accent); overflow-wrap: anywhere; }
+.nc-effort-scale { justify-content: space-between; margin: 12px 0 2px; color: var(--text-muted); font-size: var(--font-ui-smaller); }
+.nc-control-popover input[type="range"].nc-effort-range {
+  width: 100%; height: 24px; margin: 0; background: transparent; appearance: none; cursor: pointer;
+}
+.nc-effort-range::-webkit-slider-runnable-track {
+  height: 12px; border-radius: 5px;
+  background: linear-gradient(to right, var(--background-modifier-border) 0%, var(--interactive-accent) var(--nc-effort-fill), var(--background-secondary) var(--nc-effort-fill));
+}
+.nc-control-popover .nc-effort-range::-webkit-slider-thumb {
+  appearance: none; width: 16px; height: 20px; margin-top: -4px; border-radius: 5px;
+  background: var(--background-primary); border: 1px solid var(--background-modifier-border-hover); box-shadow: 0 1px 3px rgba(0,0,0,.18);
+}
+.nc-effort-options { flex-wrap: wrap; margin-top: 6px; }
+.nc-effort-options:empty { display: none; }
+.nc-effort-options button { font-size: var(--font-ui-smaller); height: auto; min-height: 24px; padding: 2px 6px; }
+
+.nc-control-popover .nc-effort-range.is-automatic::-webkit-slider-runnable-track { background: var(--background-modifier-border); }
+.nc-effort-options button[aria-pressed="true"] { color: var(--interactive-accent); }
+.glossa-view .nc-reasoning-pill .nc-pill-sub { background: transparent; font-size: var(--font-ui-smaller); padding-inline: 1px; }
+
+/* Permission picker shared by the composer and Agent settings. */
+.nc-popup.nc-control-popover.nc-permission-menu {
+  width: min(316px, calc(100vw - 12px));
+  max-height: min(360px, calc(100vh - 12px));
+  padding: 6px;
+  border: 1px solid var(--background-modifier-border);
+  border-radius: 13px;
+  background: var(--background-primary);
+  color: var(--text-normal);
+}
+.nc-permission-heading {
+  padding: 3px 9px 6px;
+  font-size: var(--font-ui-small);
+  font-weight: 600;
+  color: var(--text-muted);
+}
+.nc-permission-menu button.nc-permission-row {
+  box-sizing: border-box;
+  display: grid;
+  grid-template-columns: 18px minmax(0, 1fr) 14px;
+  align-items: center;
+  gap: 9px;
+  width: 100%;
+  height: auto;
+  min-height: 46px;
+  padding: 7px 9px;
+  border: 0;
+  border-radius: 8px;
+  box-shadow: none;
+  background: transparent;
+  color: var(--text-normal);
+  font-family: inherit;
+  text-align: start;
+  white-space: normal;
+  cursor: pointer;
+}
+.nc-permission-menu button.nc-permission-row:is(:hover, :focus-visible) { background: var(--background-modifier-hover); }
+.nc-permission-menu button.nc-permission-row:focus-visible { outline: 1px solid var(--background-modifier-border-hover); outline-offset: -1px; }
+.nc-permission-icon, .nc-permission-check, .nc-permission-caret, .nc-permission-trigger .nc-pill-glyph { display: inline-flex; align-items: center; justify-content: center; }
+.nc-permission-icon svg { width: 17px; height: 17px; stroke-width: 1.7; }
+.nc-permission-check svg, .nc-permission-trigger .nc-pill-glyph svg { width: 14px; height: 14px; }
+.nc-permission-copy { display: grid; min-width: 0; gap: 2px; }
+.nc-permission-name { display: flex; align-items: center; flex-wrap: wrap; gap: 5px; font-size: var(--font-ui-small); font-weight: 550; line-height: 1.35; }
+.nc-permission-badge { padding: 1px 6px; border-radius: 99px; background: var(--background-secondary); color: var(--text-muted); font-size: var(--font-ui-smaller); font-weight: 400; }
+.nc-permission-hint, .nc-permission-note { color: var(--text-muted); font-size: var(--font-ui-smaller); line-height: 1.45; overflow-wrap: anywhere; }
+.nc-permission-note { margin: 5px 8px 1px; padding-top: 6px; border-top: 1px solid var(--background-modifier-border); }
+.nc-permission-caret svg { width: 10px; height: 10px; }
+.glossa-view button.nc-perm-pill { background: var(--background-secondary); border-radius: 99px; }
+.glossa-view .nc-perm-pill .nc-pill-text { display: block; }
+@container glossa-composer (max-width: 260px) {
+  .glossa-view .nc-perm-pill .nc-pill-text { display: none; }
+}
+.glossa-view button.nc-perm-pill[aria-expanded="true"] { background: var(--background-modifier-hover); }
+button[aria-expanded="true"] > .nc-permission-caret { transform: rotate(180deg); }
+.nc-permission-trigger .nc-permission-caret { margin-inline-start: auto; }
+button.nc-aligned-select.nc-permission-trigger { grid-template-columns: 16px minmax(0, 1fr) 12px; }
+.nc-permission-trigger .nc-pill-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

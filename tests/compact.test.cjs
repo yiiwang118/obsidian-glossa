@@ -31,6 +31,19 @@ exports.run = async (t, loadModule) => {
   t.eq(sess.messages.length, 5, 'undoCompact: original count restored');
   t.eq(sess.messages[0].id, 'm0', 'undoCompact: ordering preserved');
 
+  const stop = new AbortController();
+  let release;
+  const blocked = new Promise(r => { release = r; });
+  const stale = mod.compactSession(sess, {signal: stop.signal, provider:{async *stream(){
+    await blocked; yield {type:'final',text:'obsolete'};
+  }}}).then(x=>mod.applyCompact(sess,x,2),()=>{});
+  stop.abort();
+  const fresh = await mod.compactSession(sess,{provider:{async *stream(){yield {type:'final',text:'new summary'};}}});
+  mod.applyCompact(sess,fresh,2);
+  release(); await stale;
+  t.eq(sess.messages[0].content,'new summary','cancelled compaction cannot overwrite a later retry');
+  mod.undoCompact(sess,fresh.summaryMsg.id);
+
   // undoCompact for unknown id is a no-op
   t.ok(!mod.undoCompact(sess, 'does-not-exist'), 'undoCompact: false for unknown');
 

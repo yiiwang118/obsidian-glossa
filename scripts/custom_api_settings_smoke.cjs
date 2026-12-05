@@ -71,7 +71,7 @@ export async function requestUrl() { throw new Error('Network calls are disabled
     const page = await browser.newPage({ viewport: { width: 1180, height: 1200 }, deviceScaleFactor: 1 });
     const errors = [];
     page.on('pageerror', error => errors.push(error.message));
-    await page.setContent('<html><body class="theme-light"><h1>Custom API settings</h1><p>Production Glossa renderer · mocked Obsidian host · no network calls</p><main></main></body></html>');
+    await page.setContent('<html><body class="theme-light"><h1>Custom API settings</h1><p>Production Glossa renderer · mocked Obsidian host · no network calls</p><main class="nc-settings"></main></body></html>');
     await page.addStyleTag({ content: `body{font:15px system-ui;color:#272833;background:#f7f8fb;margin:32px;--text-normal:#272833;--text-muted:#667085;--text-faint:#98a2b3;--background-primary:#fff;--background-secondary:#f3f4f6;--background-modifier-border:#ddd;--interactive-accent:#7055df;--radius-s:6px;--radius-m:10px;} main{max-width:1080px}.setting-item{display:flex;padding:12px 0;gap:20px;border-bottom:1px solid #eee}.setting-item-info{flex:1}.setting-item-description{color:#667085;font-size:13px;line-height:1.5;overflow-wrap:anywhere}.setting-item-control{display:flex;align-items:center;gap:8px;width:390px}input,textarea,button{font:inherit;border:1px solid #ccd0d9;border-radius:6px;padding:8px;background:white;color:#272833}input:not([type=checkbox]),textarea{width:100%;box-sizing:border-box}textarea{font:13px monospace}summary{cursor:pointer}[aria-invalid=true]{border-color:#c63d3d}[role=status]{color:#b32424}h1{margin:0}` });
     await page.addStyleTag({ path: path.join(root, 'styles.css') });
     await page.evaluate(() => {
@@ -107,8 +107,12 @@ export async function requestUrl() { throw new Error('Network calls are disabled
       };
       const tab = new window.SettingsHarness.GlossaSettingTab({}, plugin);
       tab.renderEndpointCard(document.querySelector('main'), endpoint);
-      document.querySelectorAll('details').forEach(el => { el.open = true; });
     });
+    const endpoint = page.locator('details.nc-endpoint-disclosure');
+    assert.equal(await endpoint.evaluate(el => el.open), false);
+    assert.equal(await endpoint.locator('input').count(), 0);
+    await endpoint.locator('summary').first().click();
+    await endpoint.locator('details.nc-settings-group > summary').click();
     const setting = name => page.locator('.setting-item').filter({ has: page.locator('.setting-item-name', { hasText: new RegExp(`^${name}$`) }) });
     assert.match(await setting('Request URL').innerText(), /anthropic\/v1\/messages/);
     await setting('Base URL').locator('input').fill('https://api.minimax.io/anthropic/v1/');

@@ -5,6 +5,10 @@ import type { ButtonComponent, SettingDefinitionItem, TextComponent } from 'obsi
 import type GlossaPlugin from './main';
 import type { Endpoint, CustomPrompt, SlashCommand, SelectionTranslateMode } from './types';
 import { reasoningProfile, selectedReasoningEntry } from './providers/reasoning_catalog';
+import { paintProviderIcon, providerIcon } from './ui/provider_icon';
+import { editProviderIcon } from './ui/provider_icon_modal';
+import { effectiveProxy } from './types';
+import { reconcileCliEffort } from './providers/cli_catalog';
 import { openEffortModal } from './ui/effort_modal';
 import { uid, setStyle, setTrustedSvg } from './utils/dom';
 import { CustomApiProvider } from './providers/custom_api';
@@ -14,7 +18,9 @@ import { discoverSkills, type Skill } from './agent/skills';
 import { validateSkillDefinition } from './agent/skill_validation';
 import { t, bi } from './utils/i18n';
 import { ICON } from './ui/icons';
+import { CLI_BRAND_ICONS, CLI_TERMINAL_ICON } from './ui/cli_icons';
 import { Popup } from './ui/popup';
+import { paintPermissionTrigger, showPermissionMenu } from './ui/permission_picker';
 import { renderInlineCompletionSettings } from './features/inline_completion_settings';
 import {
   BUNDLED_SKILL_ZH,
@@ -225,6 +231,9 @@ const SETTINGS_TABS: Array<{
 
 export class GlossaSettingTab extends PluginSettingTab {
   private activeTab: SettingsTab = 'general';
+  private readonly expandedEndpoints = new Set<string>();
+
+  selectProviders() { this.activeTab = 'providers'; }
   private renderGeneration = 0;
   private readonly selectPopup = new Popup();
 
@@ -276,7 +285,9 @@ export class GlossaSettingTab extends PluginSettingTab {
     const generation = ++this.renderGeneration;
     containerEl.empty();
     containerEl.addClass('nc-settings');
+    this.containerEl.addClass('nc-settings-scrollport');
 
+    this.renderSettingsTabs(containerEl);
     const header = containerEl.createDiv({ cls: 'nc-settings-header' });
     header.dataset.glossaAlways = 'true';
     const headerMain = header.createDiv({ cls: 'nc-settings-header-main' });
@@ -302,32 +313,6 @@ export class GlossaSettingTab extends PluginSettingTab {
     });
     this.renderLanguageControl(headerMain);
 
-    const bar = containerEl.createDiv({ cls: 'nc-settings-tabs' });
-    bar.setAttribute('role', 'tablist');
-    for (const [index, tab] of SETTINGS_TABS.entries()) {
-      const tabEl = bar.createEl('button', {
-        cls: `nc-settings-tab${this.activeTab === tab.id ? ' active' : ''}`,
-        text: tab.label(),
-        attr: { type: 'button' },
-      });
-      tabEl.setAttribute('role', 'tab');
-      tabEl.setAttribute('aria-selected', String(this.activeTab === tab.id));
-      tabEl.tabIndex = this.activeTab === tab.id ? 0 : -1;
-      tabEl.onclick = () => { this.activeTab = tab.id; this.refresh(); };
-      tabEl.onkeydown = (event) => {
-        if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
-        event.preventDefault();
-        const offset = event.key === 'ArrowRight' ? 1 : -1;
-        const next = SETTINGS_TABS[(index + offset + SETTINGS_TABS.length) % SETTINGS_TABS.length];
-        this.activeTab = next.id;
-        this.refresh();
-        window.requestAnimationFrame(() => {
-          this.containerEl.querySelector<HTMLButtonElement>('.nc-settings-tab.active')?.focus();
-        });
-      };
-    }
-    bar.dataset.glossaAlways = 'true';
-
     const activeCopy = SETTINGS_TABS.find(tab => tab.id === this.activeTab) ?? SETTINGS_TABS[0];
     const pageIntro = containerEl.createDiv({ cls: 'nc-settings-page-intro' });
     pageIntro.dataset.glossaAlways = 'true';
@@ -339,6 +324,40 @@ export class GlossaSettingTab extends PluginSettingTab {
     this.applyTabFilter(containerEl);
   }
 
+  private renderSettingsTabs(containerEl: HTMLElement): void {
+    const bar = containerEl.createDiv({ cls: 'nc-settings-tabs' });
+    bar.dataset.glossaAlways = 'true';
+    bar.setAttribute('role', 'tablist');
+    bar.setAttribute('aria-label', bi('Glossa settings', 'Glossa 设置'));
+    for (const [index, tab] of SETTINGS_TABS.entries()) {
+      const tabEl = bar.createEl('button', {
+        cls: `nc-settings-tab${this.activeTab === tab.id ? ' active' : ''}`,
+        text: tab.label(),
+        attr: { type: 'button' },
+      });
+      tabEl.setAttribute('role', 'tab');
+      tabEl.setAttribute('aria-selected', String(this.activeTab === tab.id));
+      tabEl.tabIndex = this.activeTab === tab.id ? 0 : -1;
+      tabEl.onclick = () => this.switchSettingsTab(tab.id);
+      tabEl.onkeydown = (event) => {
+        if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
+        event.preventDefault();
+        const offset = event.key === 'ArrowRight' ? 1 : -1;
+        const next = SETTINGS_TABS[(index + offset + SETTINGS_TABS.length) % SETTINGS_TABS.length];
+        this.switchSettingsTab(next.id);
+      };
+    }
+  }
+
+  private switchSettingsTab(tab: SettingsTab): void {
+    if (this.activeTab === tab) return;
+    this.activeTab = tab;
+    this.refresh();
+    this.containerEl.scrollTop = 0;
+    // Native focus also reveals the selected tab in a narrow, horizontally scrolling bar.
+    this.containerEl.querySelector<HTMLButtonElement>('.nc-settings-tab.active')?.focus();
+  }
+
   private refresh(): void {
     const compatible = this as unknown as { update?: () => void };
     if (typeof compatible.update === 'function') compatible.update();
@@ -346,6 +365,7 @@ export class GlossaSettingTab extends PluginSettingTab {
   }
 
   hide(): void {
+    this.expandedEndpoints.clear();
     this.selectPopup.hide();
     super.hide();
   }
@@ -950,34 +970,22 @@ export class GlossaSettingTab extends PluginSettingTab {
           this.plugin.settings.warnTokenThreshold = parseClampedInt(v, 500_000, 10_000, 5_000_000);
           await this.plugin.saveSettings();
         }));
-    new Setting(containerEl).setName(bi('Usage bar', '用量条'))
-      .setDesc(bi('Show token and estimated cost information below the composer when available.', '在可估算时，于输入区下方显示 token 与费用信息。'))
-      .addToggle(t => t
-      .setValue(this.plugin.settings.showCostBar)
-      .onChange(async v => { this.plugin.settings.showCostBar = v; await this.plugin.saveSettings(); }));
 
     /* ----- Agent ----- */
     this.renderHeading(containerEl, 'Agent', 'agent');
-    const permissionSetting = new Setting(containerEl).setName(bi('Permission', '权限'))
-      .setDesc(bi(
-        'Read only blocks vault edits. Vault write allows note changes with approval. Full also permits high-impact tools when available.',
-        '只读会阻止 vault 编辑；允许写入可在审批后修改笔记；完整权限还允许可用的高影响工具。',
-      ));
-    createAlignedSelect(
-      permissionSetting.controlEl,
-      this.selectPopup,
-      [
-        { value: 'read-only', label: bi('Read only', '只读') },
-        { value: 'workspace-write', label: bi('Vault write', '允许写入 vault') },
-        { value: 'full', label: bi('Full access', '完整权限') },
-      ] as const,
-      this.plugin.settings.permissionLevel,
-      async value => {
-        this.plugin.settings.permissionLevel = value;
-        await this.plugin.saveSettings();
-      },
-      bi('Agent permission', 'Agent 权限'),
-    );
+    const permissionSetting = new Setting(containerEl).setName(bi('Agent permissions', 'Agent 权限'))
+      .setDesc(bi('Applies across chats. You can also change it from the composer.', '此设置适用于所有对话，也可在聊天输入框下方切换。'));
+    const permissionButton = permissionSetting.controlEl.createEl('button', { cls: 'nc-aligned-select nc-permission-trigger', type: 'button' });
+    paintPermissionTrigger(permissionButton, this.plugin.settings.permissionLevel);
+    const openPermissions = () => showPermissionMenu(this.selectPopup, permissionButton, this.plugin.settings.permissionLevel, async value => {
+      this.plugin.settings.permissionLevel = value;
+      paintPermissionTrigger(permissionButton, value);
+      await this.plugin.saveSettings();
+    });
+    permissionButton.onclick = openPermissions;
+    permissionButton.onkeydown = event => {
+      if (event.key === 'ArrowDown' && !this.selectPopup.isOpen()) { event.preventDefault(); openPermissions(); }
+    };
     const modeSetting = new Setting(containerEl)
       .setName(bi('Default mode', '默认模式'))
       .setDesc(bi('Plan analyzes and proposes without writing. Act may execute approved tools and edits.', 'Plan 只分析与提出方案，不写入；Act 可执行已批准的工具与编辑。'));
@@ -1324,27 +1332,62 @@ export class GlossaSettingTab extends PluginSettingTab {
   }
 
   private renderEndpointCard(parent: HTMLElement, ep: Endpoint) {
-    const card = parent.createDiv({ cls: 'nc-endpoint-card' });
-    const hdr = card.createDiv({ cls: 'nc-endpoint-card-header' });
-    const left = hdr.createDiv();
-    left.createSpan({ text: ep.label });
-    left.createSpan({ text: ep.kind, cls: 'nc-endpoint-kind-badge' });
-    // Right side of header: Test connectivity + Delete
+    const card = parent.createEl('details', { cls: 'nc-endpoint-card nc-endpoint-disclosure' });
+    const summary = card.createEl('summary', { cls: 'nc-settings-group-summary' });
+    const mark = summary.createSpan({ attr: { 'aria-hidden': 'true' } });
+    if (ep.kind === 'custom-api') paintProviderIcon(mark, providerIcon(ep));
+    else {
+      mark.addClass('nc-cli-brand');
+      setTrustedSvg(mark, CLI_BRAND_ICONS[ep.kind] ?? CLI_TERMINAL_ICON);
+    }
+    const name = summary.createSpan({ cls: 'nc-settings-group-title nc-endpoint-name' });
+    const updateName = () => {
+      const label = ep.label?.trim() || bi('Unnamed endpoint', '未命名端点');
+      name.setText(label);
+      name.title = label;
+    };
+    updateName();
+    summary.createSpan({ text: ep.kind === 'custom-api' ? 'API' : 'CLI', cls: 'nc-endpoint-kind-badge' });
+
+    const body = card.createDiv({ cls: 'nc-endpoint-content' });
+    const showFields = () => {
+      if (!body.firstElementChild) this.renderEndpointFields(body, ep, mark, updateName);
+    };
+    card.open = this.expandedEndpoints.has(ep.id);
+    if (card.open) showFields();
+    card.ontoggle = () => {
+      if (!card.isConnected) return;
+      if (card.open) {
+        this.expandedEndpoints.add(ep.id);
+        showFields();
+      } else this.expandedEndpoints.delete(ep.id);
+    };
+  }
+
+  private renderEndpointFields(body: HTMLElement, ep: Endpoint, iconPreview: HTMLElement, updateName: () => void) {
+    const hdr = body.createDiv({ cls: 'nc-endpoint-actions' });
+    if (ep.kind === 'custom-api') {
+      const button = hdr.createEl('button', { text: bi('Change icon', '更换图标'), attr: { type: 'button' } });
+      button.onclick = () => editProviderIcon(this.app, ep, async appearance => {
+        ep.iconAppearance = appearance;
+        paintProviderIcon(iconPreview, providerIcon(ep));
+        await this.plugin.saveSettings();
+      });
+    }
     const testBtn = hdr.createEl('button', { text: bi('Test', '测试'), cls: 'nc-endpoint-test-btn' });
     testBtn.setAttribute('aria-label', bi(`Test ${ep.label}`, `测试 ${ep.label}`));
-    const testStatus = hdr.createSpan({ cls: 'nc-endpoint-test-status' });
+    const testStatus = hdr.createSpan({ cls: 'nc-endpoint-test-status', attr: { role: 'status' } });
     testBtn.onclick = async () => {
       testBtn.setAttribute('disabled', 'true');
       testStatus.removeClass('ok'); testStatus.removeClass('fail');
       testStatus.setText('…');
-      const epDec = await this.plugin.getDecryptedEndpoint(ep);
-      if (!epDec) {
-        testStatus.setText(bi('Locked', '已锁定'));
-        testStatus.addClass('fail');
-        testBtn.removeAttribute('disabled');
-        return;
-      }
       try {
+        const epDec = await this.plugin.getDecryptedEndpoint(ep);
+        if (!epDec) {
+          testStatus.setText(bi('Locked', '已锁定'));
+          testStatus.addClass('fail');
+          return;
+        }
         const provider: LLMProvider = await this.buildProviderFor(epDec);
         if (!provider?.testConnect) { testStatus.setText(bi('Unsupported', '不支持测试')); return; }
         const r = await provider.testConnect();
@@ -1398,6 +1441,7 @@ export class GlossaSettingTab extends PluginSettingTab {
 
       // 1. Drop the endpoint itself.
       this.plugin.settings.endpoints = this.plugin.settings.endpoints.filter(e => e.id !== ep.id);
+      this.expandedEndpoints.delete(ep.id);
       // 2. Reset active selection.
       if (this.plugin.settings.activeEndpointId === ep.id)
         this.plugin.settings.activeEndpointId = this.plugin.settings.endpoints[0]?.id ?? null;
@@ -1415,10 +1459,9 @@ export class GlossaSettingTab extends PluginSettingTab {
       this.refresh();
     };
 
-
-    const basic = card.createDiv({ cls: 'nc-endpoint-basic' });
+    const basic = body.createDiv({ cls: 'nc-endpoint-basic' });
     const advanced = this.createSettingsGroup(
-      card,
+      body,
       bi('Advanced', '高级'),
       bi('Headers, proxy, diagnostics, sandbox, and compatibility options.', '请求头、代理、诊断、沙盒与兼容选项。'),
     );
@@ -1426,7 +1469,13 @@ export class GlossaSettingTab extends PluginSettingTab {
     new Setting(basic)
       .setName(bi('Display name', '显示名称'))
       .setDesc(bi('The name shown in the model picker.', '显示在模型选择器中的名称。'))
-      .addText(t => t.setValue(ep.label).onChange(async v => { ep.label = v; await this.plugin.saveSettings(); }));
+      .addText(t => t.setValue(ep.label).onChange(async v => {
+        ep.label = v;
+        updateName();
+        testBtn.setAttribute('aria-label', bi(`Test ${v}`, `测试 ${v}`));
+        delBtn.setAttribute('aria-label', bi(`Delete ${v}`, `删除 ${v}`));
+        await this.plugin.saveSettings();
+      }));
 
     if (ep.kind === 'custom-api') {
       let requestUrlSetting: Setting | undefined;
@@ -1474,6 +1523,7 @@ export class GlossaSettingTab extends PluginSettingTab {
           }
         }
         ep.baseUrl = trimmed;
+        paintProviderIcon(iconPreview, providerIcon(ep));
         updateRequestUrl();
         await this.plugin.saveSettings();
       }));
@@ -1600,7 +1650,35 @@ export class GlossaSettingTab extends PluginSettingTab {
       new Setting(basic).setName(bi('Model', '模型'))
         .setDesc(bi('Leave empty to use the model configured in the CLI.', '留空使用 CLI 自身配置的模型。'))
         .addText(tx => tx.setValue(ep.model ?? '').onChange(async value => { ep.model = value.trim(); await this.plugin.saveSettings(); }));
-      new Setting(advanced).setName(bi('Local execution', '本机执行'))
+      new Setting(basic).setName(bi('Available CLI models', '可用 CLI 模型'))
+        .setDesc(bi(`Cached models: ${ep.cliModels?.length ?? 0}`, `已缓存 ${ep.cliModels?.length ?? 0} 个模型`))
+        .addButton(button => button.setButtonText(bi('Refresh models', '刷新模型')).onClick(async () => {
+          const adapter = this.app.vault.adapter;
+          if (!(adapter instanceof FileSystemAdapter)) { new Notice(bi('Requires a local vault.', '需要本机文件库。')); return; }
+          button.setDisabled(true).setButtonText(bi('Reading…', '读取中…'));
+          try {
+            const view = this.plugin.getView();
+            if (view) await view.refreshCliCatalog(ep, 'settings');
+            else {
+              const binaryPath = ep.binaryPath ?? '';
+              const { discoverLocalCliModels } = await import('./providers/local_cli');
+              const models = await discoverLocalCliModels({ ...ep }, adapter.getBasePath(), effectiveProxy(ep, this.plugin.settings.globalProxy));
+              if (binaryPath !== (ep.binaryPath ?? '') || !this.plugin.settings.endpoints.includes(ep)) return;
+              ep.cliModels = models;
+              ep.cliModelsUpdatedAt = Date.now();
+              ep.cliModelsBinaryPath = binaryPath;
+              reconcileCliEffort(ep);
+              await this.plugin.saveSettings();
+            }
+            this.refresh();
+          } catch (error) { new Notice(errorMessage(error)); }
+          finally { button.setDisabled(false).setButtonText(bi('Refresh models', '刷新模型')); }
+        }));
+      if (ep.kind === 'pi-cli' || ep.kind === 'opencode-cli') {
+        new Setting(advanced).setName(bi('Local execution', '本机执行')).setDesc(ep.kind === 'pi-cli'
+          ? bi('Pi uses the supplied chat context with tools disabled. Configure its provider in Pi first.', 'Pi 使用本轮附加的上下文，工具调用已关闭。请先在 Pi 中配置模型服务。')
+          : bi('OpenCode 2 runs text chat in a temporary project and archives the session in its local history.', 'OpenCode 2 在临时项目中运行文字对话，并在自身的本地历史中归档会话。'));
+      } else new Setting(advanced).setName(bi('Local execution', '本机执行'))
         .setDesc(bi('Uses your existing CLI login and the current vault as its working directory. Plan is read-only; Act allows vault writes when the permission selector permits them. No permission bypass. CLI changes do not have Glossa undo checkpoints.', '复用 CLI 已有登录，以当前库作为工作目录。Plan 只读；Act 按权限选择器允许库内修改。不绕过 CLI 权限。CLI 修改不提供 Glossa 撤销检查点。'));
       if (ep.kind === 'claude-code-cli') new Setting(advanced).setName(bi('Claude Code compatibility', 'Claude Code 兼容性'))
         .setDesc(bi('Requires a version supporting restricted mode. Uses Read, Glob, Grep and, in Act, Edit and Write. Shell tools and external MCP servers are disabled.', '需要支持 restricted 模式的新版 Claude Code。使用读取与搜索工具，Act 额外启用 Edit、Write；关闭 Shell 工具及外部 MCP 服务。'));
@@ -1686,7 +1764,7 @@ export class GlossaSettingTab extends PluginSettingTab {
       );
     }
 
-    // Reasoning effort — unified across all three endpoint kinds
+    // Reasoning effort — based on the selected model and provider
     const reasoningSetting = new Setting(card)
       .setName(t('reasoning_effort'))
       .setDesc(t('reasoning_effort_desc'));

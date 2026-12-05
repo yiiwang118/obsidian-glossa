@@ -2,6 +2,23 @@
 
 All notable changes to this project will be documented in this file. Format adheres to [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versioning to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.0.0] — 2026-12-05
+
+### Added
+
+- Research projects give a chat folder its own vault directory, conventions and sourced findings. Confirming, replacing or withdrawing a finding preserves its history.
+- PDF comparisons include expandable evidence and links to the original pages. Region attachments carry the selected image and page coordinates. Long notes support heading outlines and section reads, and related-note lookup follows headings and links.
+- Temporary chats can distill completed exchanges into an editable conclusion for a draft, note or project finding.
+- Pi and OpenCode 2 join the local CLI picker for text chat. Discovery updates installed apps in place and checks macOS ChatGPT app bundles for Codex.
+- API tasks share limits with subtasks and record managed write intents before execution. Interrupted writes prompt review. Skill regression tests include quoted instructions and nearby counterexamples.
+
+### Changed
+
+- The composer groups runtime, provider and model selection with provider icons, a model-aware reasoning control and permission descriptions. Endpoint settings collapse and the category tabs stay at the top.
+- PDF highlights survive sidebar clicks and clear on the next PDF click. Translation actions anchor to the selection. Pop-out menus use their own window for positioning and keyboard input.
+- Streaming replies finish on the provider’s completion event. Consecutive tool steps share a progress row, and the arrow keys navigate previous prompts.
+- Removed the usage and cost row below the composer. The header retains its context breakdown and warning threshold.
+
 ## [1.2.0] — 2026-10-26
 
 ### Added

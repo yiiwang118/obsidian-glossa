@@ -17,6 +17,45 @@ exports.run = async (t, load) => {
   t.eq(result.toolIsError, false, 'structured success preserved in wire protocol');
   t.ok(events.at(-1).result.startsWith('Error:'), 'UI keeps full projection');
   t.ok(requests[1].messages.some(m=>m.content==='New correction'), 'steering enters next model step');
+  const {RunBudget}=await load(path.resolve(__dirname,'../src/agent/run_limits.ts'));
+  const budget=new RunBudget(2), paused=[], notes=[], progress=[];
+  let turn=0;
+  const planProvider={async *stream(){
+    if (turn++===0) yield {type:'tool_call',id:'plan',name:'todo_write',args:{items:[{content:'Verify links',activeForm:'Verifying links',status:'in_progress'}]}};
+    else yield {type:'text',text:'Partial analysis'};
+    yield {type:'final',text:''};
+  }};
+  const planRun={...options,provider:planProvider,takeSteering:async()=>[],budget,onError:e=>paused.push(e),onText:d=>notes.push(d),onToolEnd:e=>progress.push(e.status)};
+  await runAgentLoop(planRun);
+  t.ok(notes.join('').includes('Verify links') && progress.includes('success'),'final answers report unresolved plan steps');
+  await runAgentLoop({...planRun,forkDepth:1});
+  t.eq(turn,2,'a child sharing an exhausted parent budget cannot issue another request');
+  t.ok(budget.exhausted && paused.length===1 && notes.includes('Partial analysis'),'budget pause preserves earlier results');
+  const wire = [];
+  let steps = 0;
+  await runAgentLoop({...options, history:[{role:'user', content:'old file A'}],
+    takeSteering:async()=> ++steps === 2 ? ['File B: explain only, do not edit'] : [],
+    onContextOverflow:async()=>[{role:'user',content:'summary of A'}],
+    provider:{async *stream(req) {
+      wire.push(JSON.parse(JSON.stringify(req.messages)));
+      if (wire.length === 1) yield {type:'tool_call',id:'proof',name:'structured',args:{}};
+      if (wire.length === 2) { yield {type:'context_overflow',message:'too long'}; return; }
+      yield {type:'final',text:''};
+    }}
+  });
+  t.eq(wire[2].map(m=>m.role), ['user','user','assistant','tool','user'], 'overflow preserves the live tool pair and steering order');
+  t.eq(wire[2].slice(1), wire[1].slice(1), 'current input and tool outputs survive verbatim');
+  t.eq(wire[2][0].content, 'summary of A', 'only earlier history is replaced');
+
+  const oldRun = new AbortController(), visible = [];
+  let release, started;
+  const blocked = new Promise(r=>{release=r}), ready = new Promise(r=>{started=r});
+  const streamRun = (stream,signal)=>runAgentLoop({...options,signal,provider:{stream},takeSteering:async()=>[],onText:x=>visible.push(x)});
+  const stale = streamRun(async function*(){ started(); await blocked; yield {type:'text', text:'duplicate paragraph'}; },oldRun.signal);
+  await ready; oldRun.abort();
+  await streamRun(async function*(){yield {type:'text', text:'new paragraph'};yield {type:'final',text:''};});
+  release(); await stale;
+  t.eq(visible,['new paragraph'],'late output after stop cannot append to the retried answer');
   const abort = new AbortController(); abort.abort(); n=0; requests.length=0;
   await runAgentLoop({...options,signal:abort.signal});
   t.eq(requests.length,0,'already cancelled run never calls provider');

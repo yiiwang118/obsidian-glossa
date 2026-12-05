@@ -1,7 +1,8 @@
 import type { ChatSession } from './types';
 import { TemporaryChatStore } from './temporary_chat';
 import { TemporaryChatView, VIEW_TYPE_TEMPORARY_CHAT, closeEndedTemporaryChats } from './ui/temporary_chat_view';
-import { Plugin, WorkspaceLeaf, Notice, addIcon } from 'obsidian';
+import { pickPdfRegion } from './ui/pdf_region';
+import { FileView, Plugin, WorkspaceLeaf, Notice, addIcon } from 'obsidian';
 import { GlossaView, VIEW_TYPE_GLOSSA, stopChatRuns } from './ui/view';
 import { GlossaSettingTab } from './settings';
 import {
@@ -24,12 +25,14 @@ import { compareSemver, normalizeVersion } from './utils/version';
 import { clearMediaCaches } from './utils/media_cache';
 import { clearRenderedPdfPageCache } from './utils/pdf_render';
 import { SelectionTranslationController } from './features/selection_translation';
+import { registerPdfSidebarHighlight } from './features/pdf_sidebar_highlight';
 import { createInlineCompletionExtension } from './features/inline_completion';
 import { openLearningModal } from './ui/learning_modal';
 import { ChatStore } from './chat_store';
 import { DeferredTasks } from './utils/deferred_tasks';
 
 export default class GlossaPlugin extends Plugin {
+  settingsTab: GlossaSettingTab;
   settings: GlossaSettings;
   store: ChatStore;
   readonly temporaryChats = new TemporaryChatStore();
@@ -141,13 +144,14 @@ export default class GlossaPlugin extends Plugin {
     }
 
     // Obsidian chrome (ribbon + tab headers) should inherit the host app's
-    // monochrome icon color. In-panel brand surfaces use inline gradient SVGs.
+    // monochrome icon color. In-panel brand surfaces use the supplied artwork.
     addIcon('glossa', GLOSSA_RIBBON_SVG);
     addIcon('glossa-ribbon', GLOSSA_RIBBON_SVG);
 
     this.registerView(VIEW_TYPE_GLOSSA, (leaf) => new GlossaView(leaf, this));
     this.registerView(VIEW_TYPE_TEMPORARY_CHAT, leaf => new TemporaryChatView(leaf, this));
     this.registerEditorExtension(createInlineCompletionExtension(this));
+    registerPdfSidebarHighlight(this);
     this.selectionTranslation = new SelectionTranslationController(this);
     this.selectionTranslation.start();
     this.register(() => {
@@ -158,6 +162,19 @@ export default class GlossaPlugin extends Plugin {
     const ribbonIconEl = this.addRibbonIcon('glossa-ribbon', 'Open ' + 'Glossa', () => this.activateView());
     ribbonIconEl.addClass('glossa-ribbon-icon');
 
+    let cancelRegion: (() => void) | undefined;
+    this.register(() => cancelRegion?.());
+    this.addCommand({ id: 'pdf-region', name: 'Attach PDF region to chat', checkCallback: checking => {
+      const view = this.app.workspace.getActiveViewOfType(FileView);
+      if (view?.getViewType() !== 'pdf' || !view.file) return false;
+      if (!checking) {
+        cancelRegion?.();
+        cancelRegion = pickPdfRegion(view, item => {
+          void this.activateView().then(() => this.getView()?.attachRegion(item));
+        });
+      }
+      return true;
+    } });
     this.addCommand({ id: 'open-sidebar', name: 'Open sidebar', callback: () => this.activateView() });
     this.addCommand({ id: 'temporary-chat', name: 'Open temporary chat', callback: async () => { await this.activateView(); this.getView()?.openSideChat(); } });
     this.addCommand({ id: 'learned-skills', name: 'Manage learned skills', callback: () => openLearningModal(this) });
@@ -221,7 +238,8 @@ export default class GlossaPlugin extends Plugin {
       },
     });
 
-    this.addSettingTab(new GlossaSettingTab(this.app, this));
+    this.settingsTab = new GlossaSettingTab(this.app, this);
+    this.addSettingTab(this.settingsTab);
 
     // Initialize bundled skills (one-time, idempotent across reloads thanks to
     // clearBundledSkills() at module init). Also load the persisted nested
@@ -584,17 +602,19 @@ export default class GlossaPlugin extends Plugin {
      Persistence
      ============================================================ */
   private _saveTimer: number | null = null;
-  async saveSettings() {
+  async saveSettings({ refreshViews = true } = {}) {
     this.settings.citationHoverEnabled = false;
     if (!this.deferredTasks.active) {
       await this.persistAll();
       return;
     }
-    setLanguage(this.settings.uiLanguage);
-    this.getView()?.refreshFromSettings?.();
-    // An endpoint added or removed in settings shows up in open temporary chats at once.
-    for (const leaf of this.app.workspace.getLeavesOfType(VIEW_TYPE_TEMPORARY_CHAT)) {
-      if (leaf.view instanceof TemporaryChatView) leaf.view.refresh();
+    if (refreshViews) {
+      setLanguage(this.settings.uiLanguage);
+      this.getView()?.refreshFromSettings?.();
+      // An endpoint added or removed in settings shows up in open temporary chats at once.
+      for (const leaf of this.app.workspace.getLeavesOfType(VIEW_TYPE_TEMPORARY_CHAT)) {
+        if (leaf.view instanceof TemporaryChatView) leaf.view.refresh();
+      }
     }
     this.deferredTasks.cancel(this._saveTimer);
     this._saveTimer = this.deferredTasks.schedule(() => {

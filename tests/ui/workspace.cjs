@@ -16,7 +16,7 @@ async function main(){
   export class App {} export class Component {} export class Notice { constructor(text){window.notices.push(text);this.messageEl=document.createElement('div');} hide(){window.hiddenNotices=(window.hiddenNotices||0)+1;} }
   export class Modal {constructor(app){this.app=app;this.modalEl=document.body.createDiv({cls:'modal'});this.contentEl=this.modalEl.createDiv();}open(){this.onOpen?.();}close(){this.onClose?.();this.modalEl.remove();}}
   export class Menu {items=[]; addItem(cb){const item={title:'',disabled:false,setTitle(t){this.title=t;return this;},setIcon(){return this;},setChecked(){return this;},setWarning(){return this;},setDisabled(v){this.disabled=v;return this;},onClick(fn){this.action=fn;return this;}};cb(item);this.items.push(item);return this;}addSeparator(){}showAtMouseEvent(){this.show();}showAtPosition(){this.show();}show(){document.querySelector('.host-menu')?.remove();const host=document.body.createDiv({cls:'host-menu menu'});for(const item of this.items){const btn=host.createEl('button',{text:item.title});btn.disabled=item.disabled;btn.onclick=()=>{host.remove();item.action?.();};}}}
-  export class CustomApiProvider {} export function buildProvider(){return window.fixtureProvider;} export function supportsNativePdfInput(){return false;} export async function findLocalCli(){return '/fixture/codex';}
+  export class CustomApiProvider {} export function buildProvider(){return window.fixtureProvider;} export function supportsNativePdfInput(){return false;} export async function findLocalCli(){return '/fixture/codex';} export async function probeLocalCli(){return {status:'found',binary:'/fixture/codex'};}
   export async function discoverLocalCliModels(ep,cwd,proxy,signal){window.cliDiscoveryCalls.push(ep.kind);if(window.catalogFailure)throw Error('fixture discovery failure');if(window.deferCatalog)await new Promise(resolve=>window.releaseCatalog=resolve);if(signal?.aborted)throw Error('cancelled');return ep.kind==='grok-cli'?[{id:'grok-fixture',label:'Grok Fixture',efforts:['low','high','xhigh']}]:ep.kind==='codex-cli'?[{id:'codex-deep',label:'Codex Deep',efforts:['low','high','xhigh']},{id:'codex-fast',label:'Codex Fast',efforts:['low','high']}]:[{id:'opus',resolvedModel:'claude-opus-fixture',label:'Opus',efforts:['low','high','max']},{id:'haiku',resolvedModel:'claude-haiku-fixture',label:'Haiku',efforts:[]}];}
   export const Platform={isDesktopApp:true,isWin:false}; export function getAllTags(){return [];} export function prepareSimpleSearch(){return null;} export function normalizePath(p){return p;} export function getFrontMatterInfo(){return {exists:false};} export function parseYaml(){return {};} export function stringifyYaml(){return '';} export function requestUrl(){throw Error('No live network');} export function loadPdfJs(){throw Error('No PDF');} export const Keymap={isModEvent:()=>false}; export class MarkdownRenderer{};
   export async function renderInto(_app,text,host){host.textContent=text;}export function decorateCodeBlocks(){}export function trimIncompleteMath(t){return t;}export function hasMarkdownMath(){return false;}
@@ -35,9 +35,10 @@ async function main(){
  await page.evaluate(async()=>{
   Fixture.setLanguage('zh');
   const data=new Map();window.vaultData=data;window.savedChat=id=>{const raw=data.get(`.obsidian/plugins/glossa/chats/${id}.json`);return raw?JSON.parse(raw).session:null;};const adapter={exists:async p=>data.has(p),read:async p=>data.get(p),write:async(p,v)=>data.set(p,v),mkdir:async()=>{},rename:async(a,b)=>{data.set(b,data.get(a));data.delete(a);},list:async()=>({files:[],folders:[]}),remove:async p=>data.delete(p)};
-  const app={vault:{adapter,getName:()=> 'Test',getAbstractFileByPath:()=>null},workspace:{getActiveFile:()=>null,getActiveViewOfType:()=>null,activeLeaf:null,on:()=>{},onLayoutReady:()=>{},getLeavesOfType:()=>[]},metadataCache:{}};
+  const localData=new Map();
+  const app={loadLocalStorage:key=>localData.get(key),saveLocalStorage:(key,value)=>localData.set(key,value),vault:{adapter,getName:()=> 'Test',getAbstractFileByPath:()=>null},workspace:{getActiveFile:()=>null,getActiveViewOfType:()=>null,activeLeaf:null,on:()=>{},onLayoutReady:()=>{},getLeavesOfType:()=>[]},metadataCache:{}};
   const containerEl=document.getElementById('chat');containerEl.createDiv();containerEl.createDiv();
-  window.plugin={app,manifest:{dir:'.obsidian/plugins/glossa',version:'0.8.0'},settings:{...Fixture.DEFAULT_SETTINGS,endpoints:[{id:'api',kind:'custom-api',label:'DeepSeek',model:'fixture',availableModels:['fixture','fixture-plus']},{id:'api-two',kind:'custom-api',label:'OpenAI',model:'other-one',availableModels:['other-one','other-two']}],activeEndpointId:'api',runMode:'plan'},saveSettings:async()=>view.refreshFromSettings(),getDecryptedEndpoint:async ep=>ep};
+  window.plugin={app,manifest:{dir:'.obsidian/plugins/glossa',version:'0.8.0'},settings:{...Fixture.DEFAULT_SETTINGS,endpoints:[{id:'api',kind:'custom-api',label:'DeepSeek',model:'fixture',availableModels:['fixture','fixture-plus']},{id:'api-two',kind:'custom-api',label:'OpenAI',model:'other-one',availableModels:['other-one','other-two']}],activeEndpointId:'api',runMode:'plan'},saveSettings:async({refreshViews=true}={})=>{if(refreshViews)view.refreshFromSettings();},getDecryptedEndpoint:async ep=>ep};
   plugin.store=new Fixture.ChatStore(plugin);await plugin.store.load();
   for(let i=1;i<=6;i++)await plugin.store.saveSession({id:'chat'+i,title:['论文阅读与研究笔记','翻译：神经科学综述','旅行计划','每周工作整理','项目架构讨论','读书摘要'][i-1],messages:[{id:'u'+i,role:'user',content:'Test conversation '+i,timestamp:Date.now()}],createdAt:Date.now(),updatedAt:Date.now()-i*3600000,mode:'chat',endpointId:'api'});
   window.view=new Fixture.GlossaView({app,containerEl},plugin);await view.onOpen();
@@ -274,7 +275,7 @@ async function main(){
  await page.evaluate(()=>clearFakeRun());
  // Exercise composer runtime controls with production view logic and catalog fixtures.
  await page.evaluate(()=>{Object.setPrototypeOf(plugin.app.vault.adapter,Fixture.FileSystemAdapter.prototype);window.cliDiscoveryCalls=[];view.session.inbox=[];view.renderSessionControls();view.inputEl.value='Unsent CLI draft';});
- const runtime=page.getByRole('button',{name:'切换运行方式',exact:true});
+ const runtime=page.locator('.nc-runtime-button');
  assert.equal(await runtime.evaluate(n=>!!n.closest('.nc-input-wrap')),true,'runtime belongs to the composer');
  assert.equal(await page.locator('.nc-header .nc-runtime-button,.nc-input-footer .nc-runtime-button').count(),0);
  assert(await runtime.evaluate(n=>n.parentElement.getBoundingClientRect().bottom<=document.querySelector('.nc-input').getBoundingClientRect().top),'runtime has its own row above the message input');
@@ -287,9 +288,9 @@ async function main(){
  assert.equal(await page.locator('.nc-model-label').textContent(),'Codex Deep');
  assert(await page.locator('.nc-model-label').isVisible(),'CLI model name remains visible in a narrow sidebar');
  await page.locator('.nc-reasoning-pill').click();
- const effortRows=await page.locator('.nc-popup-item').allTextContents();
- assert(effortRows.some(s=>s.includes('xhigh')));assert(!effortRows.some(s=>s.includes('max')));
- await page.locator('.nc-popup-item').filter({hasText:'xhigh'}).click();
+ const range = page.getByRole('slider', {name:'推理强度'});
+ await range.press('End');
+ assert.equal(await range.getAttribute('aria-valuetext'),'xhigh');
  assert.equal(await page.evaluate(()=>view.activeEndpoint().reasoningEffort),'xhigh');
  await page.locator('.nc-model-chip').click();await page.getByRole('option',{name:'Codex Fast',exact:true}).click();
  assert.equal(await page.evaluate(()=>view.activeEndpoint().reasoningEffort),'off','model switch clears unsupported effort');
@@ -301,8 +302,8 @@ async function main(){
  await page.getByRole('combobox',{name:'搜索模型或服务商…'}).fill('opus');
  await page.getByRole('option',{name:'claude-opus-fixture, opus',exact:true}).click();
  await page.locator('.nc-reasoning-pill').click();
- assert(!(await page.locator('.nc-popup-item').allTextContents()).some(s=>s.includes('xhigh')));
- await page.locator('.nc-popup-item').filter({hasText:'max'}).click();
+ await range.press('End');
+ assert.equal(await range.getAttribute('aria-valuetext'),'max');
  assert.equal(await page.evaluate(()=>view.activeEndpoint().reasoningEffort),'max');
  await page.screenshot({path:path.join(output,'cli-narrow-dark.png')});
  const cliOverflows=await page.evaluate(()=>[...document.querySelectorAll('.nc-header,.nc-composer-context-row,.nc-runtime-bar,.nc-runtime-choice,.nc-input-footer')].filter(n=>n.scrollWidth>n.clientWidth+1).map(n=>n.className));
@@ -316,15 +317,18 @@ async function main(){
  await runtime.click();await page.getByRole('option',{name:'本机 CLI',exact:true}).click();
  assert.equal(await page.evaluate(()=>view.activeEndpoint().model),'opus','CLI runtime returns to last provider and model');
  assert.equal(await page.evaluate(()=>view.activeEndpoint().reasoningEffort),'max','CLI effort survives API round trip');
- assert.deepEqual(await page.evaluate(()=>cliDiscoveryCalls),['codex-cli','claude-code-cli'],'cached catalogs avoid repeated subprocesses on settings save');
+ assert.deepEqual(await page.evaluate(()=>cliDiscoveryCalls),['codex-cli','codex-cli','claude-code-cli'],'opening the provider menu refreshes Codex, switching reads Claude, and settings saves reuse the catalog');
  await page.evaluate(()=>fakeRun());
  assert(await runtime.isDisabled());assert(await page.locator('.nc-cli-provider-button').isDisabled());assert(await page.locator('.nc-model-chip').isDisabled());assert(await page.locator('.nc-reasoning-pill').isDisabled());
  await page.evaluate(()=>{clearFakeRun();window.catalogFailure=true;});
- await page.locator('.nc-model-chip').click();await page.getByRole('option',{name:'刷新模型列表',exact:true}).click();
+ await page.locator('.nc-model-chip').click();
+ assert.equal(await page.getByRole('option',{name:'刷新模型列表',exact:true}).count(),0);
+ await page.keyboard.press('Escape');
+ await page.evaluate(()=>view.refreshCliCatalog(view.activeEndpoint(),'settings'));
  await page.waitForFunction(()=>view.cliCatalogErrors.size===1);
  assert.equal(await page.evaluate(()=>view.activeEndpoint().cliModels.length),2,'failed refresh retains last successful model list');
  await page.keyboard.press('Escape');
- await page.evaluate(()=>{window.catalogFailure=false;window.deferCatalog=true;window.refreshPromise=view.refreshCliCatalog(view.activeEndpoint(),true);});
+ await page.evaluate(()=>{window.catalogFailure=false;window.deferCatalog=true;window.refreshPromise=view.refreshCliCatalog(view.activeEndpoint(),'settings');});
  await page.waitForFunction(()=>window.releaseCatalog);
  await runtime.click();await page.getByRole('option',{name:'API 助手',exact:true}).click();
  await page.evaluate(async()=>{releaseCatalog();await refreshPromise;});
@@ -334,23 +338,23 @@ async function main(){
  await page.locator('.nc-cli-provider-button').click();await page.getByRole('option',{name:'Grok',exact:true}).click();
  await page.waitForFunction(()=>view.activeEndpoint().cliModels?.[0]?.id==='grok-fixture');
  await page.locator('.nc-model-chip').click();await page.getByRole('option',{name:'Grok Fixture',exact:true}).click();
- assert.equal(await page.locator('.nc-runtime-choice .nc-cli-provider-button').textContent(),'Grok▾');
+ assert.equal(await page.locator('.nc-runtime-choice .nc-cli-provider-button').textContent(),'');
  // CLI efforts come from the CLI catalog: no free-form entry once the model is known.
  await page.locator('.nc-reasoning-pill').click();
- const grokRows=await page.locator('.nc-popup-item').allTextContents();
- assert(grokRows.some(s=>s.includes('xhigh'))&&!grokRows.some(s=>s.includes('自定义')),'CLI catalog efforts replace custom input: '+JSON.stringify(grokRows));
+ await range.press('End');
+ assert.equal(await range.getAttribute('aria-valuetext'),'xhigh');
+ assert.equal(await page.getByRole('button',{name:'自定义…',exact:true}).count(),0);
  await page.keyboard.press('Escape');
  // No model chosen: the CLI configuration decides; the menu points to the model list.
  await page.evaluate(async()=>{view.activeEndpoint().model='';await plugin.saveSettings();});
  await page.locator('.nc-reasoning-pill').click();
- const unsetRows=await page.locator('.nc-popup-item').allTextContents();
- assert(unsetRows.some(s=>s.includes('跟随 CLI 设置'))&&unsetRows.some(s=>s.includes('选择模型后可调整强度')),'unset CLI model offers its own setting and a model shortcut: '+JSON.stringify(unsetRows));
- await page.locator('.nc-popup-item').filter({hasText:'选择模型后可调整强度'}).click();
+ assert(await page.getByRole('button',{name:'跟随 CLI 设置',exact:true}).isVisible());
+ await page.getByRole('button',{name:'选择模型…',exact:true}).click();
  await page.getByRole('option',{name:'Grok Fixture',exact:true}).click();
  assert.equal(await page.evaluate(()=>view.activeEndpoint().model),'grok-fixture','the shortcut opens the CLI model list');
  // Third-party API: every value plus manual input, sent unchanged.
  await runtime.click();await page.getByRole('option',{name:'API 助手',exact:true}).click();
- await page.locator('.nc-reasoning-pill').click();await page.getByRole('option',{name:'自定义 effort…',exact:true}).click();
+ await page.locator('.nc-reasoning-pill').click();await page.getByRole('button',{name:'自定义…',exact:true}).click();
  const effortInput=page.locator('.nc-effort-modal input');
  await effortInput.fill('bad value');await page.locator('.nc-effort-modal button[type=submit]').click();
  assert.equal(await effortInput.getAttribute('aria-invalid'),'true','invalid manual values stay unsaved');
@@ -362,16 +366,16 @@ async function main(){
  assert.equal(await page.locator('.nc-context-group.current .nc-pill').count(),1,'file survives chrome rebuild');
  await page.waitForTimeout(350);
  await page.screenshot({path:path.join(output,'composer-api-file.png')});
- await page.locator('.nc-reasoning-pill').click();await page.locator('.nc-popup-item').filter({hasText:'xhigh'}).click();
+ await page.locator('.nc-reasoning-pill').click();await range.press('End'); await range.press('ArrowLeft'); await range.press('ArrowLeft'); await page.keyboard.press('Escape');
  assert.equal(await page.evaluate(()=>view.activeEndpoint().customReasoningEffort),undefined,'preset clears manual override');
  // Official API: only the documented values for the selected model.
  await page.evaluate(async()=>{const ep=view.activeEndpoint();ep.baseUrl='https://api.deepseek.com';ep.model='deepseek-flash';delete ep.reasoningEffort;await plugin.saveSettings();});
  await page.locator('.nc-reasoning-pill').click();
- const officialRows=(await page.locator('.nc-popup-item').allTextContents()).map(s=>s.replace(/^✓/,'').trim());
- assert.deepEqual(officialRows,['关闭思考','low','high（默认）','max'],'DeepSeek lists its documented values: '+JSON.stringify(officialRows));
+ assert.equal(await range.getAttribute('max'),'3');
+ assert.equal(await range.getAttribute('aria-valuetext'),'high（默认）');
  await page.screenshot({path:path.join(output,'effort-deepseek.png')});
  await page.keyboard.press('Escape');
- assert.equal(await page.locator('.nc-reasoning-pill .nc-pill-sub').textContent(),'H','unset DeepSeek effort shows its default');
+ assert.equal(await page.locator('.nc-reasoning-pill .nc-pill-sub').textContent(),'High','unset DeepSeek effort shows its default');
  await page.evaluate(async()=>{const ep=view.activeEndpoint();ep.baseUrl='https://api.openai.com/v1';ep.model='gpt-4.1';await plugin.saveSettings();});
  assert(await page.locator('.nc-reasoning-pill').isDisabled(),'models without reasoning disable the control');
  await page.evaluate(()=>view.rebuildChrome());

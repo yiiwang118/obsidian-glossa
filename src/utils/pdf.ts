@@ -54,6 +54,8 @@ export interface PdfExtractionResult {
   text: string;
   pageCount: number;
   pagesRead: number[];
+  /** Pages with at least a partial text block in this bounded result. */
+  pagesReturned: number[];
   pageLabel: string;
   chars: number;
   truncatedByChars: boolean;
@@ -154,6 +156,7 @@ export async function extractPdfTextWithPdfJs(pdfjs: PdfJsLibrary, data: ArrayBu
     const metadataTitle = await readPdfMetadataTitle(doc);
 
     const chunks: string[] = [];
+    const pagesReturned: number[] = [];
     const pageTexts: { page: number; text: string }[] = [];
     let charsUsed = 0;
     let truncatedByChars = false;
@@ -168,18 +171,21 @@ export async function extractPdfTextWithPdfJs(pdfjs: PdfJsLibrary, data: ArrayBu
         const pageText = textItemsToString(content?.items ?? []);
         pageTexts.push({ page: pageNo, text: pageText });
         if (pageText.trim()) foundExtractableText = true;
-        const block = `### Page ${pageNo}\n${pageText || '[No extractable text on this page]'}`;
+        const pageHeader = `### Page ${pageNo}\n`;
+        const block = pageHeader + (pageText || '[No extractable text on this page]');
         const separatorChars = chunks.length ? 2 : 0;
         const remaining = Math.max(0, maxChars - charsUsed - separatorChars);
         if (block.length > remaining) {
           if (remaining > 0) {
             chunks.push(block.slice(0, remaining));
+            if (remaining > pageHeader.length) pagesReturned.push(pageNo);
             charsUsed += separatorChars + remaining;
           }
           truncatedByChars = true;
           break;
         }
         chunks.push(block);
+        pagesReturned.push(pageNo);
         charsUsed += separatorChars + block.length;
       } finally {
         try { page?.cleanup?.(); } catch { /* best effort */ }
@@ -192,7 +198,7 @@ export async function extractPdfTextWithPdfJs(pdfjs: PdfJsLibrary, data: ArrayBu
     const searchHits = collectPdfSearchHits(pageTexts, opts.query);
     const warnings: string[] = [];
     if (selection.truncatedByMaxPages) {
-      warnings.push(`Only the first ${selection.pages.length} selected page(s) were read because of the max_pages cap.`);
+      warnings.push(`The max_pages cap limited the selection to ${selection.pages.length} page(s); actual extracted pages are reported above.`);
     }
     if (truncatedByChars) {
       warnings.push(`Text was truncated at ${maxChars.toLocaleString()} characters.`);
@@ -205,8 +211,9 @@ export async function extractPdfTextWithPdfJs(pdfjs: PdfJsLibrary, data: ArrayBu
       task,
       text,
       pageCount,
-      pagesRead: selection.pages,
-      pageLabel: selection.label,
+      pagesRead: pageTexts.map(page => page.page),
+      pagesReturned,
+      pageLabel: pageTexts.length === selection.pages.length ? selection.label : summarizePages(pageTexts.map(page => page.page)),
       chars: text.length,
       truncatedByChars,
       truncatedByMaxPages: selection.truncatedByMaxPages,

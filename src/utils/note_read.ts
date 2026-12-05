@@ -1,4 +1,8 @@
+import { noteOutline } from './note_outline';
+
 export interface NoteReadOptions {
+  mode?: 'content' | 'outline' | 'section';
+  heading?: string;
   startLine?: number;
   endLine?: number;
   maxLines?: number;
@@ -31,6 +35,39 @@ export function formatNoteRead(
 ): string {
   const totalLines = text.split('\n').length;
   const header = `Path: ${path}  (${totalLines} lines, ${text.length} chars)`;
+  if (options.mode === 'outline') {
+    if (options.heading !== undefined || options.endLine !== undefined || options.maxLines !== undefined) {
+      throw new Error('outline accepts start_line for pagination, but not heading, end_line or max_lines.');
+    }
+    const start = positiveInteger(options.startLine, 'start_line') ?? 1;
+    const headings = noteOutline(text).filter(h => h.startLine >= start);
+    const rows: string[] = [];
+    let chars = 0;
+    for (const h of headings) {
+      const row = `${'#'.repeat(h.level)} ${h.title.slice(0, 300)} — lines ${h.startLine}-${h.endLine}`;
+      if (rows.length >= 100 || chars + row.length + 1 > Math.min(limits.maxChars, 8_000)) break;
+      rows.push(row);
+      chars += row.length + 1;
+    }
+    const next = headings[rows.length];
+    return `${header}\nMode: outline (headings only; body not read)\n\n---\n` +
+      (rows.join('\n') || '[No headings in this range; use content mode with line ranges.]') +
+      (next ? `\n\n[outline truncated; next_start_line=${next.startLine}]` : '');
+  }
+  if (options.mode === 'section') {
+    if (!options.heading?.trim()) throw new Error('section requires an exact heading title.');
+    if (options.startLine !== undefined || options.endLine !== undefined || options.maxLines !== undefined) {
+      throw new Error('section cannot be combined with line ranges. Use content mode for a precise range.');
+    }
+    const matches = noteOutline(text).filter(h => h.title === options.heading?.trim());
+    if (!matches.length) throw new Error('Heading not found. Read the outline or use content mode with line ranges.');
+    if (matches.length > 1) throw new Error(`Heading is ambiguous at lines ${matches.slice(0, 20).map(h => h.startLine).join(', ')}. Use content mode with an explicit line range.`);
+    const h = matches[0];
+    const end = Math.min(h.endLine, h.startLine + limits.maxLines - 1);
+    const section = formatNoteRead(path, text, { startLine: h.startLine, endLine: end }, limits);
+    return section.replace('\n\n---\n', `\nSection: ${JSON.stringify(h.title)}; source_lines=${h.startLine}-${h.endLine}\n\n---\n`);
+  }
+  if (options.heading !== undefined) throw new Error('heading requires mode=section.');
   const rangeRequested = options.startLine !== undefined || options.endLine !== undefined || options.maxLines !== undefined;
   if (!rangeRequested) return formatFullRead(header, text, totalLines, limits);
 

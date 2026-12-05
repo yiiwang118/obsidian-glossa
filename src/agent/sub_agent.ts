@@ -4,7 +4,7 @@ import { errorMessage } from '../utils/unknown_data';
 /** Isolated skill execution with inherited permissions and per-task controls. */
 import type { App } from 'obsidian';
 import type { LLMProvider, ToolSpec } from '../providers/types';
-import type { PermissionLevel, PermissionRule, TokenUsage } from '../types';
+import type { Endpoint, PermissionLevel, PermissionRule, TokenUsage } from '../types';
 import type { CheckpointManager } from './checkpoint';
 import type { Skill } from './skills';
 import { renderSkillBody } from './skill_render';
@@ -19,7 +19,7 @@ interface McpHubLike {
   findClient(name: string): { client: { callTool(name: string, args: ToolArguments): Promise<string | ToolRunResult> }; originalName: string } | null;
 }
 
-export interface ForkOptions extends Pick<AgentLoopOptions, 'workspaceFolders' | 'approver' | 'onPermissionRulePersist' | 'onPermissionDecision' | 'sessionId' | 'turnId' | 'model' | 'runMode' | 'runtimeTools' | 'contextBudget'> {
+export interface ForkOptions extends Pick<AgentLoopOptions, 'workspaceFolders' | 'approver' | 'onPermissionRulePersist' | 'onPermissionDecision' | 'sessionId' | 'turnId' | 'model' | 'runMode' | 'runtimeTools' | 'budget' | 'beforeWrite' | 'contextBudget'> {
   forkDepth?: number;
   subtasks?: SubtaskRegistry;
   parentSubtaskId?: string;
@@ -36,7 +36,7 @@ export interface ForkOptions extends Pick<AgentLoopOptions, 'workspaceFolders' |
   neverApproveTools: string[];
   permissionRules?: PermissionRule[];
   /** Optional context bag passed through. */
-  endpointKind?: 'custom-api' | 'codex-cli' | 'claude-code-cli' | 'grok-cli';
+  endpointKind?: Endpoint['kind'];
   endpointFullAgent?: boolean;
   checkpoint?: CheckpointManager;
   mcp?: McpHubLike;
@@ -90,6 +90,7 @@ export async function forkSkill(opts: ForkOptions): Promise<ForkResult> {
       checkpoint: opts.checkpoint,
       mcp: opts.mcp,
       signal: task.signal,
+      budget: opts.budget, beforeWrite: opts.beforeWrite,
       forkDepth: (opts.forkDepth ?? 0) + 1,
       subtasks: registry,
       parentSubtaskId: task.record.id,

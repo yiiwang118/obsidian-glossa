@@ -693,6 +693,13 @@ export class ChatStore {
     this.summaries.set(session.id, summarize(session));
   }
 
+  async saveWriteIntent(session: ChatSession) {
+    await this.enqueue(async () => {
+      if (this.deletedSessionIds.has(session.id)) throw new Error('Conversation was deleted.');
+      await this.writeChat(session);
+    });
+  }
+
   async saveSession(s: ChatSession) { await this.saveSessions([s]); }
 
   /** Write each chat to its own file; the index follows a few seconds later. */
@@ -735,6 +742,16 @@ export class ChatStore {
       console.warn('[Glossa] chat save failed', e);
     }
     await this.persist();
+  }
+
+  async saveProject(id: string, project: ChatFolder['project'], previous: ChatFolder['project']) {
+    await this.enqueue(async () => {
+      const folder = this.folders.find(f => f.id === id);
+      if (!folder || folder.project !== previous) throw new Error('Folder changed. Reopen project settings.');
+      folder.project = project;
+      try { await this.writeIndex(false); }
+      catch (error) { folder.project = previous; throw error; }
+    });
   }
 
   listFolders(): ChatFolder[] { return this.folders.map(f => ({ ...f })); }

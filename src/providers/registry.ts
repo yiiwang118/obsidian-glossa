@@ -6,13 +6,7 @@ import { LocalCliProvider } from './local_cli';
 
 export function buildProvider(ep: Endpoint, globalProxy: string, fallbackCwd?: string): LLMProvider {
   const proxy = effectiveProxy(ep, globalProxy);
-  let p: LLMProvider;
-  switch (ep.kind) {
-    case 'codex-cli':       p = new LocalCliProvider(ep, fallbackCwd, proxy); break;
-    case 'claude-code-cli': p = new LocalCliProvider(ep, fallbackCwd, proxy); break;
-    case 'grok-cli':        p = new LocalCliProvider(ep, fallbackCwd, proxy); break;
-    case 'custom-api':      p = new CustomApiProvider(ep); break;
-  }
+  const p: LLMProvider = ep.kind === 'custom-api' ? new CustomApiProvider(ep) : new LocalCliProvider(ep, fallbackCwd, proxy);
   p.__proxy = proxy;
   p.__fallbackCwd = fallbackCwd;
   return p;

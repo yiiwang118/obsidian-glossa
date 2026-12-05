@@ -55,6 +55,14 @@ exports.run = async (t, loadModule) => {
   t.ok(!res.text.includes('Page one'), 'pdf extract: skips unselected page');
   t.eq(res.diagnostic.metadataTitle, 'Metadata Title', 'pdf extract: reports metadata title');
   t.eq(res.searchHits[0].page, 2, 'pdf search: reports hit page');
+  const bounded = await mod.extractPdfTextWithPdfJs(fakePdfJs([
+    [{str:'a'.repeat(1500), transform:[1,0,0,1,10,100], width:40,height:10}],
+    [{str:'unread evidence',transform:[1,0,0,1,10,100],width:40,height:10}],
+  ]),new Uint8Array([1]),{maxChars:1000,maxPages:10});
+  t.eq(bounded.pagesRead,[1],'character-limited extraction does not claim to read future pages');
+  t.eq(bounded.pagesReturned,[1],'citations can identify returned text pages');
+  t.eq(bounded.pageLabel,'1','bounded page label reports actual visited pages');
+  t.ok(bounded.truncatedByChars&&!bounded.text.includes('unread evidence'),'truncation stays visible without inventing body evidence');
 
   const scanned = await mod.extractPdfTextWithPdfJs(fakePdfJs([
     [],

@@ -1,4 +1,5 @@
 import { errorMessage } from '../utils/unknown_data';
+import { pdfSourceReferences } from '../utils/source_citations';
 import { App, TFile, TFolder, MarkdownView, FileView } from 'obsidian';
 import { estimateTokens } from '../utils/tokens';
 import { uid } from '../utils/dom';
@@ -14,7 +15,12 @@ import type { ContextItem } from '../types';
    Selection extraction — works on markdown, PDF, HTML, custom views
    ============================================================ */
 
+import { pdfAnchor, type PdfAnchor } from '../utils/selection_anchor';
+
 export interface SelectionInfo {
+  sourceElement?: HTMLElement;
+  editorRange?: { view: MarkdownView; from: import('obsidian').EditorPosition; to: import('obsidian').EditorPosition };
+  pdfAnchor?: PdfAnchor;
   text: string;
   source: 'markdown' | 'pdf' | 'html' | 'glossa' | 'unknown';
   file?: TFile;
@@ -106,10 +112,21 @@ export function getCurrentSelection(app: App): SelectionInfo | null {
 
     const fileCtx = selectionFileContext(app, el);
     if (fileCtx) {
-      const text = fileCtx.source === 'pdf'
-        ? refinedPdfDomSelectionText(winSel, rawDomText)
-        : rawDomText;
-      return { text, source: fileCtx.source, file: fileCtx.file };
+      const range = winSel.rangeCount ? winSel.getRangeAt(0) : undefined;
+      const sourceElement = (range && nodeToElement(range.startContainer)) ?? el;
+      if (fileCtx.source === 'pdf') {
+        const anchor = range && fileCtx.file ? pdfAnchor(range, fileCtx.file) : undefined;
+        return {
+          ...fileCtx,
+          text: refinedPdfDomSelectionText(winSel, rawDomText),
+          pdfAnchor: anchor,
+          sourceElement: anchor ? undefined : sourceElement,
+        };
+      }
+      const md = fileCtx.source === 'markdown' && el.closest('.cm-editor') ? app.workspace.getActiveViewOfType(MarkdownView) : null;
+      const editorRange = md?.editor && md.file === fileCtx.file && md.editor.getSelection() === rawDomText
+        ? { view: md, from: md.editor.getCursor('from'), to: md.editor.getCursor('to') } : undefined;
+      return { text: rawDomText, ...fileCtx, sourceElement, editorRange };
     }
 
     return null;
@@ -120,7 +137,8 @@ export function getCurrentSelection(app: App): SelectionInfo | null {
   const mdView = app.workspace.getActiveViewOfType(MarkdownView);
   if (mdView?.editor) {
     const sel = mdView.editor.getSelection();
-    if (sel && sel.trim()) return { text: sel, source: 'markdown', file: af ?? undefined };
+    if (sel && sel.trim()) return { text: sel, source: 'markdown', file: mdView.file ?? af ?? undefined,
+      editorRange: mdView.editor.getCursor ? { view: mdView, from: mdView.editor.getCursor('from'), to: mdView.editor.getCursor('to') } : undefined };
   }
   return null;
 }
@@ -216,7 +234,7 @@ export async function resolveFile(
         query: options.pdfQuery,
       });
       const warnings = res.warnings.length ? `\n\nWarnings:\n${res.warnings.map(w => `- ${w}`).join('\n')}` : '';
-      const content = `### PDF: ${file.path}\n\n${formatPdfDiagnosticMarkdown(res)}\n\n---\n${res.text}${warnings}`;
+      const content = `### PDF: ${file.path}\n\n${formatPdfDiagnosticMarkdown(res)}\n\n${pdfSourceReferences(file.path, res.pagesReturned)}\n\n---\n${res.text}${warnings}`;
       return {
         id: uid(),
         kind: 'file',

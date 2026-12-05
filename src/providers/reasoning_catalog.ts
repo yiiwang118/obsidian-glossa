@@ -292,8 +292,8 @@ function cliProfile(ep: Endpoint): ReasoningProfile {
     known: !!info,
     entries: [follow, ...levels(efforts, defaultEffort)],
     // Without the model in the CLI's catalog its accepted values are unknown.
-    allowCustom: !info,
-    note: info && !efforts.length ? bi('This model has no adjustable reasoning in the CLI.', '该模型在 CLI 中不能调整思考强度。') : undefined,
+    allowCustom: !info || ep.kind === 'pi-cli' || ep.kind === 'opencode-cli',
+    note: info && !efforts.length && ep.kind !== 'pi-cli' && ep.kind !== 'opencode-cli' ? bi('This model has no adjustable reasoning in the CLI.', '该模型在 CLI 中不能调整思考强度。') : undefined,
   };
 }
 

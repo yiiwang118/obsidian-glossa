@@ -136,13 +136,15 @@ export const downloadFile: ToolImpl = buildTool({
       }
       if (existing && !(existing instanceof TFile)) return `Error: target path is a folder: ${target}`;
 
+      const sha256 = await sha256Hex(fetched.bytes);
+      await ctx?.recordWrite?.(settings.webSaveProvenance === false ? [target] : [target, target+'.source.json'],sha256);
+      if (ctx?.signal?.aborted) return 'Error: cancelled before download write.';
       const folder = vaultFolderOf(target);
       if (folder) try { await app.vault.createFolder(folder); } catch { /* exists */ }
       const buffer = fetched.bytes.slice().buffer;
       if (existing instanceof TFile) await app.vault.modifyBinary(existing, buffer);
       else await app.vault.createBinary(target, buffer);
 
-      const sha256 = await sha256Hex(fetched.bytes);
       const sourcePath = `${target}.source.json`;
       if (settings.webSaveProvenance !== false) {
         await safeWriteJson(app.vault.adapter, sourcePath, {

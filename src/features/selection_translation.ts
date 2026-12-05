@@ -7,7 +7,6 @@ import type { SelectionInfo } from '../context/sources';
 import { getCurrentSelection } from '../context/sources';
 import { buildProvider } from '../providers/registry';
 import { lightestReasoningEffort, reasoningRemainsOn } from '../providers/reasoning_catalog';
-import { CustomApiProvider } from '../providers/custom_api';
 import type { ChatChunk } from '../providers/types';
 import { inferSelectionLanguage, inferSelectionTranslationTarget, type TranslationTarget } from '../utils/translation_target';
 import { bi, currentLanguage } from '../utils/i18n';
@@ -19,8 +18,9 @@ import { hasMarkdownMath, renderInto, trimIncompleteMath } from '../utils/markdo
 
 const DOUBLE_ENTER_WINDOW_MS = 520;
 const SELECTION_STABLE_MS = 350;
+const SELECTION_BUTTON_MS = 100;
 const MAX_SELECTION_CHARS = 24_000;
-const ACTION_SIZE = 36;
+const ACTION_SIZE = 26;
 const TEXT_NODE_TYPE = 3;
 const ELEMENT_NODE_TYPE = 1;
 
@@ -161,6 +161,15 @@ export function selectionTranslationPosition(
   if (anchor.top >= viewport.height) {
     return { left: Math.round(clampLeft(centeredLeft)), top: Math.round(maxTop), placement: 'above' };
   }
+  // When there is room, open directly below the same line end as the button.
+  const last = avoidRects[avoidRects.length - 1] ?? anchor;
+  if (anchor.bottom + gap <= maxTop) {
+    return {
+      left: Math.round(clampLeft(last.right - ACTION_SIZE / 2 - panel.width / 2)),
+      top: Math.round(clampTop(anchor.bottom + gap)),
+      placement: 'below',
+    };
+  }
   const candidates: FloatingPanelPosition[] = [
     { left: clampLeft(centeredLeft), top: clampTop(anchor.bottom + gap), placement: 'below' },
     { left: clampLeft(centeredLeft), top: clampTop(anchor.top - panel.height - gap), placement: 'above' },
@@ -197,19 +206,30 @@ export function selectionTranslationActionPosition(
   avoidRects: readonly RectLike[] = [anchor],
 ): { left: number; top: number } {
   const edge = 8;
-  const gap = 9;
+  const gap = 7;
   const maxLeft = Math.max(edge, viewport.width - ACTION_SIZE - edge);
   const maxTop = Math.max(edge, viewport.height - ACTION_SIZE - edge);
-  const clampLeft = (value: number) => Math.min(maxLeft, Math.max(edge, value));
-  const clampTop = (value: number) => Math.min(maxTop, Math.max(edge, value));
-  const origin = pointer ?? { x: anchor.right, y: anchor.bottom };
+  const at = (x: number, y: number) => ({
+    left: Math.round(Math.min(maxLeft, Math.max(edge, x))),
+    top: Math.round(Math.min(maxTop, Math.max(edge, y))),
+  });
+  // Merged lines are in visual order, even when dragging backwards.
+  // Only use the release point when the editor exposes no range.
+  const last = avoidRects[avoidRects.length - 1] ?? (pointer
+    ? { left: pointer.x, right: pointer.x, top: pointer.y, bottom: pointer.y }
+    : anchor);
+  const x = last.right - ACTION_SIZE;
+  const y = last.bottom + gap;
+  // Align the right edge with the text, leaving space for other selection tools.
+  if (y <= maxTop) return at(x, y);
+  const sideY = (last.top + last.bottom - ACTION_SIZE) / 2;
   const candidates = [
-    { left: clampLeft(origin.x + gap), top: clampTop(origin.y + gap) },
-    { left: clampLeft(origin.x + gap), top: clampTop(origin.y - ACTION_SIZE - gap) },
-    { left: clampLeft(origin.x - ACTION_SIZE - gap), top: clampTop(origin.y + gap) },
-    { left: clampLeft(origin.x - ACTION_SIZE - gap), top: clampTop(origin.y - ACTION_SIZE - gap) },
-    { left: clampLeft(anchor.right + gap), top: clampTop(anchor.bottom + gap) },
-    { left: clampLeft(anchor.right + gap), top: clampTop(anchor.top - ACTION_SIZE - gap) },
+    at(last.right + gap, sideY),
+    at(last.left - ACTION_SIZE - gap, sideY),
+    at(x, last.top - ACTION_SIZE - gap),
+    at(anchor.right + gap, sideY),
+    at(anchor.left - ACTION_SIZE - gap, sideY),
+    at(x, anchor.top - ACTION_SIZE - gap),
   ];
   const score = (candidate: { left: number; top: number }): number => {
     const right = candidate.left + ACTION_SIZE;
@@ -219,7 +239,7 @@ export function selectionTranslationActionPosition(
       const height = Math.max(0, Math.min(bottom, rect.bottom) - Math.max(candidate.top, rect.top));
       return total + width * height;
     }, 0);
-    return overlap * 1000 + Math.hypot(candidate.left - origin.x, candidate.top - origin.y);
+    return overlap * 1000 + Math.hypot(candidate.left - x, candidate.top - y);
   };
   return candidates.reduce((best, candidate) => score(candidate) < score(best) ? candidate : best);
 }
@@ -376,11 +396,7 @@ export function selectionTranslationResponseError(
   return empty ? bi('The model returned an empty translation.', '模型返回了空翻译。') : null;
 }
 
-export function translationModelsForEndpoint(endpoint: Endpoint): string[] {
-  return [...new Set([endpoint.model ?? '', ...(endpoint.availableModels ?? [])]
-    .map(model => model.trim())
-    .filter(Boolean))];
-}
+export { endpointModels as translationModelsForEndpoint } from '../ui/model_picker';
 
 function rectLike(rect: Pick<DOMRect, 'left' | 'top' | 'right' | 'bottom' | 'width' | 'height'>): RectLike {
   return {
@@ -422,8 +438,7 @@ function captureSelectionGeometry(clipToVisiblePage = true): { anchor: RectLike;
   if (!selection || selection.rangeCount === 0 || !selection.toString().trim()) return null;
   const range = selection.getRangeAt(0);
   const clientRects = Array.from(range.getClientRects()).filter(rect => rect.width > 0 && rect.height > 0);
-  const fallback = range.getBoundingClientRect();
-  const rawRects = (clientRects.length ? clientRects : [fallback]).map(rectLike);
+  const rawRects = (clientRects.length ? clientRects : [range.getBoundingClientRect()]).map(rectLike);
   const commonNode = range.commonAncestorContainer;
   const commonElement = commonNode.nodeType === TEXT_NODE_TYPE
     ? commonNode.parentElement
@@ -641,7 +656,7 @@ export class SelectionTranslationController {
     if (!this.pointerIsDown || event.button !== 0) return;
     this.pointerIsDown = false;
     this.latestPointer = { x: event.clientX, y: event.clientY, at: Date.now() };
-    this.scheduleSelectionIntent();
+    this.scheduleSelectionIntent(true);
   };
 
   private handlePointerCancel = (): void => {
@@ -662,7 +677,7 @@ export class SelectionTranslationController {
     this.hideSelectionAction();
   };
 
-  private scheduleSelectionIntent(): void {
+  private scheduleSelectionIntent(pointerReleased = false): void {
     if (this.pointerIsDown) return;
     if (this.selectionInteractionBlocked()) {
       this.cancelSelectionIntent();
@@ -685,9 +700,15 @@ export class SelectionTranslationController {
 
     this.cancelSelectionIntent();
     this.hideSelectionAction();
+    // Showing the button sends nothing. Its click handler rechecks the range.
+    if (pointerReleased && mode === 'button') {
+      this.handledSelectionSignature = signature;
+      this.showSelectionAction(anchor, geometry?.rects ?? [], signature, false);
+      return;
+    }
     this.pendingSelectionSignature = signature;
     if (mode === 'auto') {
-      this.showSelectionAction(anchor, geometry?.rects ?? [anchor], signature, true);
+      this.showSelectionAction(anchor, geometry?.rects ?? [], signature, true);
     }
     this.selectionTimer = window.setTimeout(() => {
       this.selectionTimer = 0;
@@ -700,7 +721,7 @@ export class SelectionTranslationController {
       const currentGeometry = captureSelectionGeometry();
       const currentAnchor = currentGeometry?.anchor ?? fallbackAnchor();
       const currentSignature = selectionTranslationSignature(current, currentAnchor);
-      if (currentSignature !== signature) {
+      if (currentSignature !== signature || mode !== this.selectionMode()) {
         this.pendingSelectionSignature = '';
         this.hideSelectionAction();
         this.scheduleSelectionIntent();
@@ -715,14 +736,14 @@ export class SelectionTranslationController {
       } else if (this.selectionMode() === 'button') {
         this.showSelectionAction(
           currentAnchor,
-          currentGeometry?.rects ?? [currentAnchor],
+          currentGeometry?.rects ?? [],
           signature,
           false,
         );
       } else {
         this.hideSelectionAction();
       }
-    }, SELECTION_STABLE_MS);
+    }, mode === 'auto' ? SELECTION_STABLE_MS : SELECTION_BUTTON_MS);
   }
 
   private showSelectionAction(
@@ -768,7 +789,8 @@ export class SelectionTranslationController {
       const currentGeometry = captureSelectionGeometry();
       const currentAnchor = currentGeometry?.anchor ?? fallbackAnchor();
       if (
-        !isSelectionTranslationCandidate(current)
+        this.selectionMode() === 'off'
+        || !isSelectionTranslationCandidate(current)
         || selectionTranslationSignature(current, currentAnchor) !== signature
       ) {
         this.cancelSelectionIntent();
@@ -1004,47 +1026,7 @@ export class SelectionTranslationController {
       popup.modelId,
       (endpoint, model) => this.selectTranslationModel(endpoint.id, endpoint, model),
     )];
-    const selectedEndpoint = this.host.settings.endpoints.find(
-      endpoint => endpoint.id === popup.endpointId,
-    );
-    if (selectedEndpoint?.kind === 'custom-api') {
-      items.push({
-        label: bi('Refresh available models', '重新检测可用模型'),
-        section: bi('Manage', '管理'),
-        alwaysVisible: true,
-        onSelect: () => this.refreshTranslationModels(selectedEndpoint),
-      });
-    }
     this.modelMenu.show(popup.model, items, modelPickerOptions());
-  }
-
-  private async refreshTranslationModels(endpoint: Endpoint): Promise<void> {
-    try {
-      quickNotice(bi('Detecting models…', '正在检测模型…'));
-      const ready = await this.host.getDecryptedEndpoint(endpoint);
-      if (!ready) {
-        quickNotice(bi(
-          'Unlock or re-enter this endpoint API key first.',
-          '请先解锁或重新输入该端点的 API key。',
-        ));
-        return;
-      }
-      const models = translationModelsForEndpoint({
-        ...endpoint,
-        model: '',
-        availableModels: await new CustomApiProvider(ready).listModels(),
-      });
-      if (!models.length) {
-        quickNotice(bi('No models returned by this endpoint.', '该端点没有返回模型列表。'));
-        return;
-      }
-      endpoint.availableModels = models;
-      await this.host.saveSettings();
-      quickNotice(bi(`Found ${models.length} models.`, `找到 ${models.length} 个模型。`));
-    } catch (error: unknown) {
-      const message = errorMessage(error);
-      quickNotice(bi(`Model detection failed: ${message}`, `模型检测失败：${message}`), 6000);
-    }
   }
 
   private async selectTranslationModel(

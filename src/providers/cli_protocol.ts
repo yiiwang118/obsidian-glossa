@@ -1,3 +1,4 @@
+import { PI_CONTEXT_FLAGS } from './text_cli';
 import { customEffortValue, reasoningOptionsForEndpoint, type Endpoint } from '../types';
 import type { ChatChunk, ChatRequest } from './types';
 
@@ -11,6 +12,17 @@ export function cliArguments(ep: Endpoint, request: ChatRequest, cwd: string): s
   const readOnly = request.execution?.mode !== 'act' || request.execution.permission === 'read-only';
   const model = (request.model || ep.model || '').trim();
   const effort = cliEffort(ep, request);
+  if (ep.kind === 'pi-cli') {
+    const args = ['--print', '--mode', 'json', ...PI_CONTEXT_FLAGS];
+    if (model) args.push('--model', model);
+    if (effort !== 'off') args.push('--thinking', effort);
+    return args;
+  }
+  if (ep.kind === 'opencode-cli') {
+    const args = ['run', '--standalone', '--archived', '--title', 'Glossa', '--format', 'json', '--agent', 'glossa'];
+    if (model) args.push('--model', model + (effort === 'off' || model.includes('#') ? '' : '#' + effort));
+    return args;
+  }
   if (ep.kind === 'codex-cli') {
     const args = ['-a', 'never', '-c', 'mcp_servers={}', 'exec', '--json', '--color', 'never', '--skip-git-repo-check', '--ephemeral', '--sandbox', readOnly ? 'read-only' : 'workspace-write', '-C', cwd];
     if (model) args.push('--model', model);

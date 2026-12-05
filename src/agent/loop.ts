@@ -7,7 +7,9 @@ import { acquireFileLocks } from './file_locks';
 import { askApproval, type ApprovalResult } from './approval';
 import { CheckpointManager, filesTouchedByTool, pathsTouchedByTool } from './checkpoint';
 import type { ChatRequest, LLMProvider, MessageInput, ToolContentBlock, ToolSpec } from '../providers/types';
-import type { TokenUsage, ToolEvent, PermissionLevel, PermissionRule } from '../types';
+import { RunBudget, SearchProgress, openSteps } from './run_limits';
+import { bi } from '../utils/i18n';
+import type { Endpoint, TokenUsage, ToolEvent, PermissionLevel, PermissionRule } from '../types';
 import { matchPermissionRule, modelContextWindow } from '../types';
 import { uid } from '../utils/dom';
 import { buildSkillSystemBlock } from './skill_listing';
@@ -62,6 +64,8 @@ interface McpHubLike {
 export interface AgentLoopOptions {
   onCacheContext?: (request: ChatRequest, answer: MessageInput, requestedAt: number, usage?: TokenUsage) => void;
   subtasks?: import('./subtasks').SubtaskRegistry;
+  budget?: RunBudget;
+  beforeWrite?: (event: ToolEvent, paths:string[], digest?:string) => Promise<(success:boolean) => void>;
   forkDepth?: number;
   parentSubtaskId?: string;
   nativeSession?: import('../providers/codex_session').NativeSessionRequest;
@@ -80,7 +84,7 @@ export interface AgentLoopOptions {
   /** Active endpoint's kind ('custom-api' / 'codex-cli' / 'claude-code-cli').
    *  When codex-cli + fullAgent, we route edits exclusively through codex's
    *  `apply_patch` envelope (the model is trained on it). */
-  endpointKind?: 'custom-api' | 'codex-cli' | 'claude-code-cli' | 'grok-cli';
+  endpointKind?: Endpoint['kind'];
   endpointFullAgent?: boolean;
   maxSteps: number;
   autoApproveTools: string[];
@@ -110,8 +114,8 @@ export interface AgentLoopOptions {
   approver?: (tool: ToolImpl, args: ToolArguments, signal?: AbortSignal) => Promise<ApprovalResult>;
 
   /** Server reported a context overflow (HTTP 413 / context_length_exceeded). The
-   *  caller is expected to compact the conversation and return a fresh message array
-   *  to re-send. Returning null aborts the turn. Called AT MOST once per turn. */
+   *  caller is expected to compact the conversation and return only the compacted history prefix.
+   *  Live messages stay in wire order, including tool pairs and steering. Returning null aborts the turn. Called AT MOST once per turn. */
   onContextOverflow?: () => Promise<MessageInput[] | null>;
   contextBudget?: number;
   initialPrunedIds?: string[];
@@ -182,7 +186,8 @@ If the user's request can be answered DIRECTLY from the attached context (the <c
 
 - Use attached/current context before reading. Do not call \`get_active_file\` or \`get_selection\` unless the request actually depends on the active target or an explicit selection.
 - Use a visible tool directly when it fits. Specialized tools are omitted to save context; call \`tool_search\` once by capability or exact name, then call the loaded tool on the next step.
-- Use \`read_note\` line ranges for a known section of a long file. When 2+ explicit paths are already known, load \`read_files\` once and batch the reads instead of making serial calls.
+- For a long note whose structure is unknown, use \`read_note\` with \`mode: "outline"\`, then \`mode: "section"\` and an exact heading or explicit line ranges. An outline locates evidence; it does not establish what the body says. Skip the outline when the target range or attached evidence is already sufficient. When 2+ explicit paths are known, use \`read_files\` to batch the reads.
+- Cite PDF claims with the page links supplied by the read result. Those links identify source pages, not printed page labels; only cite pages whose text or images actually support the claim. A cropped native PDF keeps its original-page mapping. Never infer unread content from headings or search misses.
 - After large read/search outputs become stale, use \`context_prune\` with selected call IDs. Keep active evidence; write confirmations, downloads, failures, skill instructions, tool discovery, and the current plan are protected.
 - Skills are workflows, not actions. Invoke at most one best-matching \`skill\` once, follow its instructions, then use tools. Skip skills for routine tasks.
 - Correct invalid arguments from the schema. Do not retry the same malformed call.
@@ -281,6 +286,7 @@ export async function runAgentLoop(opts: AgentLoopOptions) {
     ...opts.history,
     { role: 'user', content: opts.userContent },
   ];
+  const prefixLength = opts.history.length;
   const prunedToolCallIds = collectRecordedPrunedToolCallIds(messages);
   for (const id of opts.initialPrunedIds ?? []) prunedToolCallIds.add(id);
   // Results pruned before this turn were already shortened when its thinking
@@ -354,10 +360,23 @@ export async function runAgentLoop(opts: AgentLoopOptions) {
   // 50+ tool calls if the model batches aggressively. We keep the name
   // `maxSteps` for back-compat with settings/persisted sessions, but the
   // setting label in the UI reads "max assistant turns" — see settings.ts.
+  const budget = opts.budget ?? new RunBudget(opts.maxSteps);
+  const searches = new SearchProgress();
+  let pending: string[] = [], planStep = -1;
+  const reportPending = () => {
+    if (pending.length) opts.onText('\n\n' + bi('Not confirmed complete','尚未确认完成') + '\n\n' + pending.map(s=>'- '+s).join('\n'));
+  };
+  const pause = () => { reportPending(); opts.onError(budget.report()); opts.onFinal(totalUsage); };
   let totalToolCalls = 0;
   for (let step = 0; step < opts.maxSteps; step++) {
     if (opts.signal?.aborted) { opts.onFinal(totalUsage); return; }
+    if (!budget.reserve(1,0)) { pause(); return; }
     const steering = await opts.takeSteering?.() ?? [];
+    if (steering.length) searches.reset();
+    if (pending.length && step - planStep >= 3) {
+      messages.push({role:'user',content:'<system-reminder>Reconcile the task list before finishing. Mark only verified work complete and report remaining gaps.</system-reminder>'});
+      planStep = step;
+    }
     for (const content of steering) messages.push({ role: 'user', content });
     if (step > 0 && !skipNextBoundary) await opts.onStepBoundary();
     skipNextBoundary = false;
@@ -369,7 +388,7 @@ export async function runAgentLoop(opts: AgentLoopOptions) {
     if (pressure.after > (opts.contextBudget ?? Infinity) && !compactRetriedThisTurn && opts.onContextOverflow) {
       const fresh = await opts.onContextOverflow();
       compactRetriedThisTurn = true;
-      if (fresh) messages.splice(0, messages.length, ...fresh);
+      if (fresh) messages.splice(0, prefixLength, ...fresh);
     }
 
     // Convergence nudge — inject once when the model is meandering. We do not
@@ -409,7 +428,9 @@ export async function runAgentLoop(opts: AgentLoopOptions) {
         attachedImages: step === 0 ? opts.attachedImages : undefined,
       };
     try {
+      if (opts.signal?.aborted) { opts.onFinal(totalUsage); return; }
       for await (const ch of opts.provider.stream(request)) {
+        if (opts.signal?.aborted) break;
         if (ch.type === 'text') {
           assistantText += ch.text;
           opts.onText(ch.text);
@@ -464,10 +485,10 @@ export async function runAgentLoop(opts: AgentLoopOptions) {
         }
       }
     } catch (e: unknown) {
-      if (errorName(e) === 'AbortError') { aborted = true; }
+      if (opts.signal?.aborted || errorName(e) === 'AbortError') { aborted = true; }
       else { opts.onError(errorMessage(e)); opts.onFinal(totalUsage); return; }
     }
-    if (aborted) { opts.onFinal(totalUsage); return; }
+    if (aborted || opts.signal?.aborted) { opts.onFinal(totalUsage); return; }
     if (!opts.signal?.aborted && !providerCompleted && !contextOverflowSeen) {
       opts.onError('Provider disconnected before completing this response. Partial results were kept.');
       opts.onFinal(totalUsage); return;
@@ -476,6 +497,10 @@ export async function runAgentLoop(opts: AgentLoopOptions) {
     // Reactive compaction: the server said the prompt is too long → ask the caller to
     // shrink the conversation, then retry the SAME step with the new message array.
     if (contextOverflowSeen) {
+      if (assistantText || toolCalls.length) {
+        opts.onError('Context overflow after partial output. Stopped to avoid replaying this step.');
+        opts.onFinal(totalUsage); return;
+      }
       // First recover by removing old read results, without a model call.
       const compactReads = pruneUnderPressure(filterPrunedToolContext(messages, prunedToolCallIds), 1);
       if (compactReads.ids.length) {
@@ -488,13 +513,13 @@ export async function runAgentLoop(opts: AgentLoopOptions) {
         opts.onFinal(totalUsage); return;
       }
       const fresh = await opts.onContextOverflow();
+      if (opts.signal?.aborted) { opts.onFinal(totalUsage); return; }
       if (!fresh) {
         opts.onError('Context window exceeded — compaction returned no fresh messages.');
         opts.onFinal(totalUsage); return;
       }
       compactRetriedThisTurn = true;
-      messages.length = 0;
-      for (const m of fresh) messages.push(m);
+      messages.splice(0, prefixLength, ...fresh);
       step--;     // redo this step with the new (shorter) message array
       skipNextBoundary = true;     // don't create a new empty bubble on retry
       continue;
@@ -502,6 +527,7 @@ export async function runAgentLoop(opts: AgentLoopOptions) {
 
     // record assistant reply (with tool_calls flag)
     if (toolCalls.length === 0) {
+      reportPending();
       // no tools used → done
       if (!opts.signal?.aborted) opts.onCacheContext?.(request, { role: 'assistant', content: assistantText, reasoningContent: assistantReasoning || undefined, thinkingBlocks: assistantThinkingBlocks }, requestedAt, requestUsage);
       opts.onFinal(totalUsage);
@@ -511,6 +537,7 @@ export async function runAgentLoop(opts: AgentLoopOptions) {
     // model can't burn through hundreds of tool calls under a small maxSteps.
     // Defaults to 10× maxSteps; the model can still get a lot done before
     // tripping this, but a runaway loop terminates cleanly.
+    if (!budget.reserve(0,toolCalls.length)) { pause(); return; }
     totalToolCalls += toolCalls.length;
     const toolCallHardCap = opts.maxSteps * 10;
     if (totalToolCalls > toolCallHardCap) {
@@ -638,7 +665,7 @@ export async function runAgentLoop(opts: AgentLoopOptions) {
         });
         continue;
       }
-      const repeatedFailureBlock = failureGuard.blockReason(call.name);
+      const repeatedFailureBlock = searches.blocked.has(call.name) ? 'Repeated identical search evidence. Read the sources or try another approach.' : failureGuard.blockReason(call.name);
       if (repeatedFailureBlock) {
         prepared.push({ call, ev, tool, mcpEntry, effectiveArgs: call.args, rewriteToWriteNote: false,
           resolved: { status: 'error', result: repeatedFailureBlock } });
@@ -853,6 +880,13 @@ export async function runAgentLoop(opts: AgentLoopOptions) {
         // Without this, the sidebar can look frozen until the tool returns.
         await new Promise<void>(resolve => window.setTimeout(resolve, 0));
 
+        let settleWrite: ((success:boolean)=>void) | undefined;
+        const recordWrite = async (paths:string[], digest?:string) => {
+          const denied = workspaceScopeViolation(call.name,{paths},opts.workspaceFolders ?? []);
+          if (denied) throw new Error(denied);
+          settleWrite = await opts.beforeWrite?.({...ev,args:effectiveArgs}, paths, digest);
+          if (opts.signal?.aborted) throw new Error('Cancelled before writing.');
+        };
         try {
           // ...or while the snapshot was taken. The after-snapshot below still
           // records that nothing changed.
@@ -881,7 +915,8 @@ export async function runAgentLoop(opts: AgentLoopOptions) {
           // with the user's Stop button
           // instead of running to completion in the background. Tools that
           // don't read the signal are unchanged.
-          const toolCtx = { signal: opts.signal, nativePdfInput: opts.nativePdfInput };
+          if (opts.beforeWrite && touchedFiles.length) await recordWrite(touchedFiles);
+          const toolCtx = { recordWrite, signal: opts.signal, nativePdfInput: opts.nativePdfInput };
           if (rewriteToWriteNote) {
             const writeTool = getTool('write_note');
             if (!writeTool) throw new Error('write_note tool not found');
@@ -904,6 +939,7 @@ export async function runAgentLoop(opts: AgentLoopOptions) {
                   skill,
                   args: argStr,
                   runMode: opts.runMode,
+                  budget, beforeWrite:opts.beforeWrite,
                   forkDepth: opts.forkDepth,
                   subtasks: opts.subtasks,
                   parentSubtaskId: opts.parentSubtaskId,
@@ -1012,6 +1048,7 @@ export async function runAgentLoop(opts: AgentLoopOptions) {
           ev.errorCode = ev.status === 'cancelled' ? 'CANCELLED' : 'TOOL_EXCEPTION';
           ev.result = errorMessage(e);
         }
+        settleWrite?.(ev.status === 'success');
         if (tool && opts.checkpoint && opts.sessionId && opts.turnId && touchedFiles.length) {
           try {
             const movesFiles = call.name === 'rename_note'
@@ -1027,6 +1064,12 @@ export async function runAgentLoop(opts: AgentLoopOptions) {
       // Prefer the redacted (size-capped) text for the model when present;
       // fall back to the full result otherwise.
       let modelBound = ev._modelBoundResult ?? String(ev.result ?? '');
+      if (ev.status === 'success') {
+        budget.completed++;
+        if (call.name === 'todo_write') { pending = openSteps(ev); planStep = step; }
+        const reminder = searches.observe(call.name,ev.result ?? '');
+        if (reminder) modelBound += '\n' + reminder;
+      }
       const failureReminder = failureGuard.record(call.name, ev.status === 'error');
       if (failureReminder) {
         modelBound += `\n\n<system-reminder>${failureReminder}</system-reminder>`;
@@ -1042,6 +1085,7 @@ export async function runAgentLoop(opts: AgentLoopOptions) {
     };
 
     for (const batch of batches) {
+      if (budget.exhausted) { pause(); return; }
       if (batch.length === 1) {
         await runOne(batch[0]);
       } else {
@@ -1051,10 +1095,12 @@ export async function runAgentLoop(opts: AgentLoopOptions) {
       }
     }
 
-    if (completionCall) { opts.onFinal(totalUsage); return; }
+    if (completionCall) { reportPending(); opts.onFinal(totalUsage); return; }
     // loop continues — model sees tool results next iteration
   }
 
+  if (budget.requests >= budget.limit) { budget.exhausted = true; pause(); return; }
+  reportPending();
   opts.onError(`Max steps (${opts.maxSteps}) reached without final answer.`);
   opts.onFinal(totalUsage);
 }

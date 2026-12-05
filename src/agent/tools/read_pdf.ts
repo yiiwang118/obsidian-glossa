@@ -6,6 +6,7 @@ import { extractVaultPdfCached } from '../../utils/media_cache';
 import { renderVaultPdfPagesCached, type RenderedPdfPages } from '../../utils/pdf_render';
 import { slicePdfPages } from '../../utils/pdf_slice';
 import { bytesToBase64 } from '../../utils/image';
+import { pdfSourceReferences } from '../../utils/source_citations';
 import type { ToolContentBlock } from '../../providers/types';
 import { assertVaultPath, buildTool, normalizePathFields, type ToolImpl } from './_shared';
 
@@ -141,7 +142,11 @@ export const readPdf: ToolImpl = buildTool({
       const body = shouldUseSearchSnippets(res, args.query)
         ? formatSearchSnippets(res)
         : res.text;
-      const text = `PDF: ${path} (${res.pageCount} pages, read ${res.pageLabel}, ${res.chars} chars)\n\n${diagnostic}\n\n---\n${body || '[No extracted text returned for this mode]'}${warnings}${nativeFallback}`;
+      const evidencePages = shouldUseSearchSnippets(res, args.query)
+        ? res.searchHits.slice(0, 20).map(hit => hit.page)
+        : res.pagesReturned;
+      const sources = pdfSourceReferences(path, evidencePages);
+      const text = `PDF: ${path} (${res.pageCount} pages, read ${res.pageLabel}, ${res.chars} chars)\n\n${diagnostic}${sources ? `\n\n${sources}` : ''}\n\n---\n${body || '[No extracted text returned for this mode]'}${warnings}${nativeFallback}`;
       if (!needsVisualEvidence(res, mode)) return text;
       const pages = res.pagesRead.slice(0, 2).join(',') || '1';
       const { value: rendered } = await renderVaultPdfPagesCached(app, f, pages, {
@@ -197,7 +202,7 @@ export function nativePdfToolResult(
   const baseName = path.split('/').pop()?.replace(/\.pdf$/i, '') || 'document';
   const name = `${baseName}-pages-${sliced.pageLabel.replace(/[^0-9,-]+/g, '_')}.pdf`;
   return {
-    text: `PDF native pages: ${path} (${sliced.totalPages} total pages, attached ${sliced.pageLabel}). Read the attached PDF directly. Cropped pages 1-${sliced.pages.length} correspond to source pages ${sliced.pages.join(', ')}.`,
+    text: `PDF native pages: ${path} (${sliced.totalPages} total pages, attached ${sliced.pageLabel}). Read the attached PDF directly. Cropped pages 1-${sliced.pages.length} correspond to source pages ${sliced.pages.join(', ')}.\n\n${pdfSourceReferences(path, sliced.pages)}`,
     contentBlocks: [{
       type: 'document',
       name,
@@ -208,7 +213,7 @@ export function nativePdfToolResult(
 
 export function visualPdfToolResult(path: string, rendered: RenderedPdfPages): { text: string; contentBlocks: ToolContentBlock[] } {
   return {
-    text: `PDF visual: ${path} (${rendered.totalPages} pages, rendered ${rendered.pageLabel}). Inspect the attached page images directly.`,
+    text: `PDF visual: ${path} (${rendered.totalPages} pages, rendered ${rendered.pageLabel}). Inspect the attached page images directly.\n\n${pdfSourceReferences(path, rendered.pages.map(page => page.page))}`,
     contentBlocks: renderedPdfBlocks(rendered),
   };
 }
