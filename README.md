@@ -1,18 +1,19 @@
-<h1 align="center"><img src="docs/assets/glossa-2.0-cover.webp" width="760" alt="Glossa 2.0.0"></h1>
+<h1 align="center"><img src="docs/assets/glossa-2.0-cover.webp" width="760" alt="Glossa 2.0"></h1>
 <p align="center">Compare papers at the cited page, follow up on a passage, and write a sourced finding back to your Obsidian notes.</p>
 
 <p align="center">
-  <a href="https://github.com/yiiwang118/obsidian-glossa/releases/tag/2.0.0"><img src="https://img.shields.io/badge/release-2.0.0-7865ac?style=flat-square" alt="Glossa 2.0.0 release"></a>
+  <a href="https://github.com/yiiwang118/obsidian-glossa/releases/tag/2.0.1"><img src="https://img.shields.io/badge/release-2.0.1-7865ac?style=flat-square" alt="Glossa 2.0.1 release"></a>
   <a href="https://obsidian.md/plugins?id=glossa"><img src="https://img.shields.io/badge/Obsidian-1.12%2B-476d8a?style=flat-square" alt="Obsidian desktop 1.12.0 or later"></a>
   <a href="LICENSE"><img src="https://img.shields.io/github/license/yiiwang118/obsidian-glossa?style=flat-square&amp;color=626b78" alt="MIT license"></a>
 </p>
 <p align="center"><strong>English</strong> · <a href="README.zh-CN.md">简体中文</a></p>
 <p align="center"><a href="https://obsidian.md/plugins?id=glossa"><strong>Install in Obsidian</strong></a> · <a href="#quick-start">Quick start</a> · <a href="docs/guide.md">Documentation</a></p>
 
-## What’s new in 2.0.0
+## What’s new in 2.0
 
 > [!NOTE]
-> Update Glossa in **Settings → Community plugins**. For manual installation, download the [2.0.0 release](https://github.com/yiiwang118/obsidian-glossa/releases/tag/2.0.0).
+> **2.0.1** fixes unclickable tabs in pop-out settings windows and shortens tab labels on narrow screens.
+> Update Glossa in **Settings → Community plugins** or download the [2.0.1 release](https://github.com/yiiwang118/obsidian-glossa/releases/tag/2.0.1).
 
 - **Research projects.** Turn a chat folder into a project with its own vault directory and writing conventions. Confirm a finding with its source so later chats can use it. Corrections and withdrawals keep a dated history.
 - **Evidence across papers.** Compare up to six vault PDFs in one request. Expand a quoted passage and jump to its page to check a number. For a figure or formula, crop the part you need and send it to a vision-capable API model. [Watch a region capture](docs/assets/demos/region-en.gif)

@@ -1,18 +1,19 @@
-<h1 align="center"><img src="docs/assets/glossa-2.0-cover.webp" width="760" alt="Glossa 2.0.0"></h1>
+<h1 align="center"><img src="docs/assets/glossa-2.0-cover.webp" width="760" alt="Glossa 2.0"></h1>
 <p align="center">在 Obsidian 里对照论文原页，单独追问一段话，把有出处的结论写回笔记。</p>
 
 <p align="center">
-  <a href="https://github.com/yiiwang118/obsidian-glossa/releases/tag/2.0.0"><img src="https://img.shields.io/badge/release-2.0.0-7865ac?style=flat-square" alt="Glossa 2.0.0 正式版"></a>
+  <a href="https://github.com/yiiwang118/obsidian-glossa/releases/tag/2.0.1"><img src="https://img.shields.io/badge/release-2.0.1-7865ac?style=flat-square" alt="Glossa 2.0.1 正式版"></a>
   <a href="https://obsidian.md/plugins?id=glossa"><img src="https://img.shields.io/badge/Obsidian-1.12%2B-476d8a?style=flat-square" alt="Obsidian 桌面版 1.12.0 及以上"></a>
   <a href="LICENSE"><img src="https://img.shields.io/github/license/yiiwang118/obsidian-glossa?style=flat-square&amp;color=626b78" alt="MIT 许可证"></a>
 </p>
 <p align="center"><a href="README.md">English</a> · <strong>简体中文</strong></p>
 <p align="center"><a href="https://obsidian.md/plugins?id=glossa"><strong>安装插件</strong></a> · <a href="#快速开始">快速开始</a> · <a href="docs/guide.zh-CN.md">使用文档</a></p>
 
-## 2.0.0 更新
+## 2.0 更新
 
 > [!NOTE]
-> 在 Obsidian 的**设置 → 第三方插件**中更新 Glossa。手动安装请下载 [2.0.0 正式版](https://github.com/yiiwang118/obsidian-glossa/releases/tag/2.0.0)。
+> **2.0.1** 修复了独立设置窗口顶部标签无法点击的问题，窄窗口会自动显示短标签。
+> 在 Obsidian 的**设置 → 第三方插件**中更新 Glossa，或手动下载 [2.0.1 正式版](https://github.com/yiiwang118/obsidian-glossa/releases/tag/2.0.1)。
 
 - **研究项目** · 在历史记录里把对话文件夹设为项目，指定资料目录和写作约定。给结论附上来源并确认，后续对话就能引用它。更正或撤回结论时，旧版本仍可追溯。
 - **论文证据** · 一次比较最多六份库内 PDF。从回答展开原文摘录，点击页码核对数字。遇到依赖排版的公式或图表，可以框选局部，交给支持图像的 API 模型。[框选演示](docs/assets/demos/region-zh.gif)

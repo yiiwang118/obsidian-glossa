@@ -1,6 +1,6 @@
 import type { LLMProvider } from './providers/types';
 import { errorMessage } from './utils/unknown_data';
-import { App, PluginSettingTab, Setting, Notice, Modal, FileSystemAdapter } from 'obsidian';
+import { App, PluginSettingTab, Setting, Notice, Modal, FileSystemAdapter, setIcon } from 'obsidian';
 import type { ButtonComponent, SettingDefinitionItem, TextComponent } from 'obsidian';
 import type GlossaPlugin from './main';
 import type { Endpoint, CustomPrompt, SlashCommand, SelectionTranslateMode } from './types';
@@ -10,7 +10,7 @@ import { editProviderIcon } from './ui/provider_icon_modal';
 import { effectiveProxy } from './types';
 import { reconcileCliEffort } from './providers/cli_catalog';
 import { openEffortModal } from './ui/effort_modal';
-import { uid, setStyle, setTrustedSvg } from './utils/dom';
+import { uid, setStyle, setTrustedSvg, setVars } from './utils/dom';
 import { CustomApiProvider } from './providers/custom_api';
 import { customApiUrl, parseExtraBody } from './providers/custom_api_config';
 import { buildProvider } from './providers/registry';
@@ -179,6 +179,7 @@ type SettingsTab = 'general' | 'providers' | 'agent' | 'capabilities' | 'advance
 const SETTINGS_TABS: Array<{
   id: SettingsTab;
   label: () => string;
+  compactLabel?: () => string;
   title: () => string;
   description: () => string;
 }> = [
@@ -194,6 +195,7 @@ const SETTINGS_TABS: Array<{
   {
     id: 'providers',
     label: () => bi('Models & web', '模型与网络'),
+    compactLabel: () => bi('Models', '模型'),
     title: () => bi('Models and network access', '模型与网络访问'),
     description: () => bi(
       'Connect a model endpoint, test it, and configure web research or proxy behavior.',
@@ -212,6 +214,7 @@ const SETTINGS_TABS: Array<{
   {
     id: 'capabilities',
     label: () => bi('Tools & skills', '工具与 Skills'),
+    compactLabel: () => bi('Tools', '工具'),
     title: () => bi('Agent capabilities', 'Agent 能力'),
     description: () => bi(
       'See what the agent can do, which tools load on demand, and when each Skill activates.',
@@ -221,6 +224,7 @@ const SETTINGS_TABS: Array<{
   {
     id: 'advanced',
     label: () => bi('Data & advanced', '数据与高级'),
+    compactLabel: () => bi('Advanced', '高级'),
     title: () => bi('Data, retrieval, and advanced controls', '数据、检索与高级控制'),
     description: () => bi(
       'Encryption, checkpoints, semantic search, custom commands, and maintenance.',
@@ -285,33 +289,34 @@ export class GlossaSettingTab extends PluginSettingTab {
     const generation = ++this.renderGeneration;
     containerEl.empty();
     containerEl.addClass('nc-settings');
-    this.containerEl.addClass('nc-settings-scrollport');
+    const host = this.containerEl;
+    host.addClass('nc-settings-scrollport');
+    // Popouts can start below the title bar or extend underneath it, depending on the theme.
+    if (host.ownerDocument.body.classList.contains('is-popout-modal')) {
+      const top = Math.max(0, host.getBoundingClientRect().top);
+      setVars(host, { '--glossa-settings-host-top': `${top}px` });
+    }
 
-    this.renderSettingsTabs(containerEl);
     const header = containerEl.createDiv({ cls: 'nc-settings-header' });
     header.dataset.glossaAlways = 'true';
-    const headerMain = header.createDiv({ cls: 'nc-settings-header-main' });
-    const headerCopy = headerMain.createDiv({ cls: 'nc-settings-header-copy' });
-    headerCopy.createDiv({ cls: 'nc-settings-brand-heading', text: 'Glossa' });
-    headerCopy.createEl('p', {
-      text: bi(
-        'Configure models, Agent behavior, tools, and data without digging through unrelated options.',
-        '集中配置模型、Agent 行为、工具与数据，不必在无关选项之间来回查找。',
-      ),
-    });
-    const status = headerCopy.createDiv({ cls: 'nc-settings-status' });
+    const brand = header.createDiv({ cls: 'nc-settings-brand-heading' });
+    setIcon(brand.createSpan({ attr: { 'aria-hidden': 'true' } }), 'glossa');
+    brand.createSpan({ text: 'Glossa' });
+
+    const status = header.createDiv({ cls: 'nc-settings-status' });
     const endpoint = this.plugin.settings.endpoints.find(ep => ep.id === this.plugin.settings.activeEndpointId);
+    const model = endpoint?.label || bi('Model not configured', '尚未配置模型');
     status.createSpan({
-      text: endpoint
-        ? bi(`Model: ${endpoint.label}`, `模型：${endpoint.label}`)
-        : bi('Model not configured', '尚未配置模型'),
-      cls: 'nc-settings-status-chip',
+      cls: 'nc-settings-model',
+      text: model,
+      attr: { title: model },
     });
     status.createSpan({
       text: this.plugin.settings.runMode === 'act' ? 'Act' : 'Plan',
       cls: `nc-settings-status-chip ${this.plugin.settings.runMode === 'act' ? 'is-act' : ''}`,
     });
-    this.renderLanguageControl(headerMain);
+    this.renderLanguageControl(header);
+    this.renderSettingsTabs(containerEl);
 
     const activeCopy = SETTINGS_TABS.find(tab => tab.id === this.activeTab) ?? SETTINGS_TABS[0];
     const pageIntro = containerEl.createDiv({ cls: 'nc-settings-page-intro' });
@@ -330,11 +335,16 @@ export class GlossaSettingTab extends PluginSettingTab {
     bar.setAttribute('role', 'tablist');
     bar.setAttribute('aria-label', bi('Glossa settings', 'Glossa 设置'));
     for (const [index, tab] of SETTINGS_TABS.entries()) {
+      const label = tab.label();
       const tabEl = bar.createEl('button', {
         cls: `nc-settings-tab${this.activeTab === tab.id ? ' active' : ''}`,
-        text: tab.label(),
-        attr: { type: 'button' },
+        attr: { type: 'button', 'aria-label': label },
       });
+      const full = tabEl.createSpan({ text: label });
+      if (tab.compactLabel) {
+        full.addClass('nc-settings-tab-full');
+        tabEl.createSpan({ cls: 'nc-settings-tab-short', text: tab.compactLabel(), attr: { title: label } });
+      }
       tabEl.setAttribute('role', 'tab');
       tabEl.setAttribute('aria-selected', String(this.activeTab === tab.id));
       tabEl.tabIndex = this.activeTab === tab.id ? 0 : -1;
@@ -371,11 +381,11 @@ export class GlossaSettingTab extends PluginSettingTab {
   }
 
   private renderLanguageControl(parent: HTMLElement): void {
-    const wrap = parent.createDiv({ cls: 'nc-settings-language' });
-    wrap.createSpan({ text: bi('Interface language', '界面语言'), cls: 'nc-settings-language-label' });
-    const control = wrap.createDiv({ cls: 'nc-settings-language-options' });
+    const label = bi('Interface language', '界面语言');
+    const control = parent.createDiv({ cls: 'nc-settings-language-options' });
     control.setAttribute('role', 'group');
-    control.setAttribute('aria-label', bi('Interface language', '界面语言'));
+    control.setAttribute('aria-label', label);
+    control.setAttribute('title', label);
     const options: Array<{ value: 'auto' | 'en' | 'zh'; label: string }> = [
       { value: 'auto', label: bi('Auto', '自动') },
       { value: 'en', label: 'EN' },

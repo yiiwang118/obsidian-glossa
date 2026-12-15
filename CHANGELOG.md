@@ -2,6 +2,16 @@
 
 All notable changes to this project will be documented in this file. Format adheres to [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versioning to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.0.1] — 2026-12-15
+
+### Fixed
+
+- Settings tabs stay clickable in pop-out windows where the title bar overlaps the page. The tabs pin below the drag area as you scroll.
+
+### Changed
+
+- The settings header groups the model, mode and language controls in one compact row. The active tab has an underline, and narrow windows use shorter tab labels.
+
 ## [2.0.0] — 2026-12-05
 
 ### Added
@@ -574,4 +584,6 @@ Last pre-open-source version. Internal-only. Not published.
 [0.4.0]: https://github.com/yiiwang118/obsidian-glossa/releases/tag/0.4.0
 [0.3.0]: https://github.com/yiiwang118/obsidian-glossa/releases/tag/0.3.0
 
+[2.0.1]: https://github.com/yiiwang118/obsidian-glossa/releases/tag/2.0.1
+[2.0.0]: https://github.com/yiiwang118/obsidian-glossa/releases/tag/2.0.0
 [1.2.0]: https://github.com/yiiwang118/obsidian-glossa/releases/tag/1.2.0

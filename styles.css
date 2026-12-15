@@ -3851,23 +3851,6 @@ button.nc-edit-summary-undo:hover { color: var(--text-normal); background: var(-
 /* ============================================================
    Settings — endpoint cards
    ============================================================ */
-.nc-settings-tab {
-  padding: 6px 12px;
-  font-size: 12px;
-  border-radius: 8px 8px 0 0;
-  cursor: pointer;
-  color: var(--text-muted);
-  border: 1px solid transparent;
-  border-bottom: 0;
-  user-select: none;
-  transition: all 0.12s;
-}
-.nc-settings-tab:hover { color: var(--text-normal); background: var(--background-modifier-hover); }
-.nc-settings-tab.active {
-  color: var(--text-normal); font-weight: 600;
-  border-color: var(--background-modifier-border);
-  background: var(--background-secondary);
-}
 .nc-settings .nc-endpoint-card {
   border: 1px solid var(--background-modifier-border);
   border-radius: 10px;
@@ -5282,22 +5265,6 @@ button.nc-edit-summary-undo:hover { color: var(--text-normal); background: var(-
   border-radius: 999px;
 }
 
-.nc-settings-tab {
-  border-radius: 7px;
-  border: 1px solid transparent;
-}
-
-.nc-settings-tab:hover {
-  color: var(--glossa-ink);
-  background: var(--glossa-hover);
-}
-
-.nc-settings-tab.active {
-  color: var(--glossa-accent);
-  background: var(--glossa-accent-softer);
-  border-color: color-mix(in srgb, var(--glossa-accent) 18%, transparent);
-}
-
 .glossa-view button:focus-visible,
 .glossa-view [tabindex]:focus-visible,
 .nc-popup-item:focus-visible,
@@ -6286,24 +6253,6 @@ button.nc-edit-summary-undo:hover { color: var(--text-normal); background: var(-
   border-radius: 999px;
 }
 
-.nc-settings-tab {
-  border-radius: 8px;
-  border: 1px solid transparent;
-  color: var(--glossa-muted);
-  font-weight: 500;
-}
-
-.nc-settings-tab:hover {
-  color: var(--glossa-ink);
-  background: var(--glossa-hover);
-}
-
-.nc-settings-tab.active {
-  color: var(--glossa-ink);
-  background: var(--glossa-surface-3);
-  border-color: var(--glossa-line-soft);
-}
-
 .glossa-view button:focus-visible,
 .glossa-view [tabindex]:focus-visible,
 .nc-popup-item:focus-visible,
@@ -6622,6 +6571,7 @@ button.nc-edit-summary-undo:hover { color: var(--text-normal); background: var(-
 
 /* Settings simplification pass */
 .nc-settings-definition-root.setting-item {
+  --glossa-settings-surface: var(--setting-items-background, var(--background-primary));
   display: block;
   padding: 0;
   border: 0;
@@ -6629,8 +6579,26 @@ button.nc-edit-summary-undo:hover { color: var(--text-normal); background: var(-
 
 /* Obsidian scrolls the tab itself. Newer hosts wrap the plugin in a setting group. */
 .vertical-tab-content.nc-settings-scrollport {
+  --glossa-settings-tab-height: 38px;
   padding-block-start: 0;
-  scroll-padding-block-start: calc(3rem + var(--size-4-3));
+  scroll-padding-block-start: calc(var(--glossa-settings-inset, 0px) + var(--glossa-settings-tab-height) + var(--size-4-3));
+}
+
+/* Reserve the window drag region outside the settings card. Hide scrolled
+   content behind the window surface while leaving the title bar draggable. */
+body.is-frameless.is-popout-modal .nc-settings-scrollport {
+  --glossa-settings-inset: max(0px, var(--titlebar-height, 0px) - var(--glossa-settings-host-top, 0px));
+}
+
+body.is-frameless.is-popout-modal .nc-settings-scrollport::before {
+  content: "";
+  display: block;
+  position: sticky;
+  top: 0;
+  z-index: 3;
+  height: var(--glossa-settings-inset);
+  background-color: var(--settings-background, var(--background-primary));
+  pointer-events: none;
 }
 
 .setting-group .setting-item.nc-settings-definition-root {
@@ -6672,12 +6640,6 @@ button.nc-edit-summary-undo:hover { color: var(--text-normal); background: var(-
   font-size: 11.5px;
   line-height: 1.45;
   color: var(--glossa-muted);
-}
-
-.nc-settings-tab {
-  min-height: 30px;
-  padding: 6px 10px;
-  border-radius: 9px;
 }
 
 .nc-settings-group {
@@ -6865,155 +6827,194 @@ button.nc-edit-summary-undo:hover { color: var(--text-normal); background: var(-
   letter-spacing: 0;
 }
 
-.nc-settings-header {
-  padding: 14px 0 16px;
-  margin-block-end: 14px;
-  border-bottom: 1px solid var(--glossa-line-soft);
-}
-
-.nc-settings-header-main {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 24px;
-}
-
-.nc-settings-header-copy {
-  min-width: 0;
-}
-
-.nc-settings-header-copy .nc-settings-brand-heading {
-  margin: 0 0 5px;
-  padding: 0;
-  border: 0;
-  color: var(--glossa-ink);
-  font-size: 22px;
-  font-weight: 700;
-  line-height: 1.25;
-  letter-spacing: 0;
-}
-
-.nc-settings-header-copy > p {
-  max-width: 620px;
+/* Obsidian adds an end margin to the first child of every setting item. */
+.nc-settings > .nc-settings-header {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 8px 14px;
   margin: 0;
-  color: var(--glossa-muted);
-  font-size: 12.5px;
-  line-height: 1.55;
+  padding-block: 14px 6px;
+}
+
+.nc-settings-brand-heading {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--text-normal);
+  font-family: "Avenir Next", Avenir, Futura, "Century Gothic", "Trebuchet MS", sans-serif;
+  font-style: italic;
+  font-size: 18px;
+  font-weight: 600;
+  letter-spacing: 0.025em;
+  line-height: 1.2;
+}
+
+.nc-settings-brand-heading svg {
+  display: block;
+  width: 26px;
+  height: 26px;
+  color: var(--icon-color, var(--text-muted));
 }
 
 .nc-settings-status {
   display: flex;
-  flex-wrap: wrap;
-  gap: 5px;
-  margin-top: 10px;
+  align-items: center;
+  min-width: 0;
+  gap: 8px;
+  padding-inline-start: 14px;
+  border-inline-start: 1px solid var(--background-modifier-border);
+}
+
+.nc-settings-model {
+  overflow: hidden;
+  color: var(--text-muted);
+  font-size: var(--font-ui-smaller);
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .nc-settings-status-chip {
-  display: inline-flex;
-  align-items: center;
-  min-height: 22px;
-  padding: 2px 8px;
-  border: 1px solid var(--glossa-line-soft);
-  border-radius: 999px;
-  background: var(--glossa-surface-2);
-  color: var(--glossa-muted);
-  font-size: 10.5px;
-  line-height: 1.2;
+  flex: none;
+  padding: 2px 7px;
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--glossa-accent) 10%, transparent);
+  color: var(--glossa-active-text);
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.35;
 }
 
 .nc-settings-status-chip.is-act {
-  border-color: color-mix(in srgb, var(--glossa-warn) 26%, var(--glossa-line));
+  background: color-mix(in srgb, var(--glossa-warn) 10%, transparent);
   color: var(--glossa-warn);
 }
 
-.nc-settings-language {
-  flex: 0 0 auto;
-  display: flex;
-  flex-direction: column;
-  align-items: flex-end;
-  gap: 5px;
-}
-
-.nc-settings-language-label {
-  color: var(--glossa-muted);
-  font-size: 10.5px;
-}
-
 .nc-settings-language-options {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(44px, auto));
+  display: flex;
+  align-items: center;
   padding: 3px;
-  border: 1px solid var(--glossa-line-soft);
-  border-radius: 8px;
-  background: var(--glossa-surface-2);
+  border-radius: 9px;
+  background: var(--background-modifier-hover);
 }
 
-.nc-settings-language-options button {
-  min-height: 28px;
-  padding: 4px 9px;
+.nc-settings-header .nc-settings-language-options button {
+  min-width: 38px;
+  height: 25px;
+  padding: 0 9px;
   border: 0;
-  border-radius: 5px;
+  border-radius: 6px;
   background: transparent;
   box-shadow: none;
-  color: var(--glossa-muted);
-  font-size: 11px;
+  color: var(--text-muted);
+  font-size: 11.5px;
+  cursor: pointer;
 }
 
-.nc-settings-language-options button:hover {
-  background: var(--glossa-hover);
-  color: var(--glossa-ink);
+.nc-settings-header .nc-settings-language-options button:hover {
+  color: var(--text-normal);
+  background: var(--background-modifier-hover);
 }
 
-.nc-settings-language-options button.is-active {
-  background: var(--glossa-surface-1);
-  color: var(--glossa-ink);
-  box-shadow: 0 1px 2px color-mix(in srgb, var(--glossa-ink) 10%, transparent);
+.nc-settings-header .nc-settings-language-options button[aria-pressed="true"] {
+  background: var(--background-primary);
+  color: var(--text-normal);
+  box-shadow: 0 1px 3px rgb(0 0 0 / 12%);
+  font-weight: 600;
+}
+
+/* Only the navigation stays pinned. Its surface follows the enclosing
+   setting group, including themes with translucent card backgrounds. */
+.nc-settings-tabs {
+  position: sticky;
+  top: var(--glossa-settings-inset, 0px);
+  z-index: 2;
+  display: flex;
+  gap: 2px;
+  margin: 0 0 16px;
+  overflow-x: auto;
+  scrollbar-width: thin;
+  --glossa-tab-surface: var(--glossa-settings-surface, var(--background-primary));
+  background: linear-gradient(var(--glossa-tab-surface), var(--glossa-tab-surface)),
+    var(--settings-background, var(--background-primary));
+  box-shadow: inset 0 -1px var(--background-modifier-border);
+}
+
+.nc-settings-tabs > button.nc-settings-tab {
+  display: flex;
+  flex: 1 0 auto;
+  align-items: stretch;
+  justify-content: center;
+  height: var(--glossa-settings-tab-height, 38px);
+  padding: 0 8px;
+  border: 0;
+  border-radius: 6px 6px 0 0;
+  background: transparent;
+  box-shadow: none;
+  color: var(--text-muted);
+  font-size: var(--font-ui-small);
+  font-weight: 500;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.nc-settings-tab > span {
+  display: flex;
+  align-items: center;
+  padding: 2px 2px 0;
+  border-bottom: 2px solid transparent;
+}
+
+.nc-settings-tab > .nc-settings-tab-short {
+  display: none;
+}
+
+.nc-settings-tabs > button.nc-settings-tab:hover {
+  color: var(--text-normal);
+  background: var(--background-modifier-hover);
+}
+
+.nc-settings-tabs > button.nc-settings-tab[aria-selected="true"] {
+  color: var(--glossa-active-text);
   font-weight: 650;
 }
 
-.nc-settings-tabs {
-  position: sticky;
-  top: 0;
-  z-index: 2;
-  display: grid;
-  grid-auto-flow: column;
-  grid-auto-columns: minmax(max-content, 1fr);
-  gap: 3px;
-  padding: 5px 0;
-  overflow-x: auto;
-  scrollbar-width: thin;
-  border-bottom: 1px solid var(--glossa-line-soft);
-  background-color: var(--background-primary);
+.nc-settings-tab[aria-selected="true"] > span {
+  border-bottom-color: var(--glossa-accent);
 }
 
-.nc-settings-tab {
-  width: 100%;
-  min-width: 0;
-  min-height: 32px;
-  padding: 5px 8px;
-  overflow: hidden;
-  border: 0;
-  border-radius: 5px;
-  background: transparent;
-  box-shadow: none;
-  color: var(--glossa-muted);
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-size: 11.5px;
-  font-weight: 550;
+.nc-settings-tabs > button.nc-settings-tab:focus-visible,
+.nc-settings-language-options button:focus-visible {
+  outline: 2px solid var(--glossa-accent);
+  outline-offset: -2px;
 }
 
-.nc-settings-tab:hover {
-  border: 0;
-  background: var(--glossa-hover);
-  color: var(--glossa-ink);
+@container (max-width: 540px) {
+  .nc-settings-tab > .nc-settings-tab-full {
+    display: none;
+  }
+
+  .nc-settings-tab > .nc-settings-tab-short {
+    display: flex;
+  }
 }
 
-.nc-settings-tab.active {
-  border: 0;
-  background: var(--glossa-surface-3);
-  color: var(--glossa-ink);
-  box-shadow: inset 0 0 0 1px var(--glossa-line-soft);
+@container (max-width: 440px) {
+  .nc-settings > .nc-settings-header {
+    grid-template-columns: 1fr auto;
+  }
+
+  .nc-settings-status {
+    grid-column: 1 / -1;
+    grid-row: 2;
+    padding-inline-start: 0;
+    border-inline-start: 0;
+  }
+
+  .nc-settings-tabs > button.nc-settings-tab {
+    padding-inline: 3px;
+    font-size: var(--font-ui-smaller);
+  }
 }
 
 .nc-settings-page-intro {
@@ -7485,14 +7486,9 @@ button.nc-aligned-select[aria-expanded="true"] .nc-aligned-select-chevron {
 }
 
 @media (max-width: 720px) {
-  .nc-settings-header-main,
   .nc-capability-overview {
     grid-template-columns: 1fr;
     flex-direction: column;
-  }
-
-  .nc-settings-language {
-    align-items: flex-start;
   }
 
   .nc-capability-stats {
